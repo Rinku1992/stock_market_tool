@@ -743,7 +743,8 @@ Newest at the bottom. One entry per choice, with the reason.
 - **Diversified funds:** portfolio_limits.json (new version 2026-11-26.2; old kept in history/) has an owner list
   "diversified_funds". A holding in it gets sector "diversified fund", is not tested against the single-stock
   limit (printed "diversified fund, single-stock limit not applied"), and still counts in weights, risk share
-  and the top five. NIFTYBEES is the only entry (owner confirmed it is an index fund).
+  and the top five. NIFTYBEES is the only entry (owner confirmed it is an index fund). Corrected 30 Nov 2026: the owner
+  did not confirm it; see "Value range" below.
 - **Owner sector map:** src/smt/assumptions/sector_map.json, symbol -> sector, owner-entered with
   `python -m smt.assumptions sector SYMBOL "Sector name"`; each entry writes a new version and keeps the old one in
   history/. Shipped empty; never filled or guessed by code. Lookup order: diversified fund list, owner map,
@@ -783,3 +784,49 @@ Newest at the bottom. One entry per choice, with the reason.
   tax rate 24.9%, receivable days 85, inventory days 0, payable days 19, cash cycle 66 days. TITAN: -1.1%, 14.1%,
   23.8%, receivable days 6, inventory days 171, payable days and cash cycle not computed (gold on loan). M&MFIN:
   -2.8%, 1.4%, 25.8%. No Check line for any of them. Re-checker and consistency: all pass, no fail.
+
+## Value range: what-if value under stated assumptions (30 Nov 2026)
+
+- **Where:** valuation question 5, added to src/smt/analysts/reverse_valuation.py (no new analyst). Code only, no
+  LLM. Reuses value_with_growth from step 2, so the table and the implied growth use one model.
+- **Company table:** growth 0%, 5%, 10%, 15%, 20%, 30%, 40%, 50% a year for 10 years x WACC low / base / high.
+  Return on new capital = lead ROIC; after year 10 new capital earns only the cost of capital. Equity value = model
+  EV - lead-view debt - minority interest + cash, bank balances and current investments (same date and lines as the
+  lead EV); / share count from share_count (the one relative_valuation uses). Cell = "Rs value (price is X%)", X =
+  today's price / value. Price = market value / shares (equals the stored close). So at the implied growth rate the
+  model EV is today's lead EV and the value per share is today's price (tested).
+- **Edge cells:** a column where return on new capital <= WACC shows only the 0% row; other rows "growth adds no
+  value here". Equity value <= 0: "no positive value". No WACC, EBIT <= 0, no lead EV, no share count or no cash:
+  "Value range: not computed (reason)". Flags: stale price (older than 7 days), real estate (not reliable).
+- **Why the engine never picks a growth case:** which growth a company will deliver is a judgement about the future,
+  not a measured fact; no backtest supports any rule for it, and one printed number would read as a fair value (and
+  as a verdict). The table shows what each case is worth, marks only the row nearest today's price (a fact about the
+  price, not a choice), and prints the implied growth under it. Choosing is the owner's job (scenarios below).
+- **Owner scenarios:** src/smt/assumptions/scenarios.json, shipped empty, versioned like cost_of_capital (old file to
+  history/; a run on D uses the latest version entered on or before D; a case entered after D is not used).
+  `python -m smt.assumptions scenario SYMBOL bear --growth 8 --years 10 --return lead` (or --return 18 for 18%).
+  Checks: growth -10% to 60%, years 10 or 15, return 1% to 200% or lead. Used only when bear, base and bull are all
+  entered: value per share at base WACC, the WACC high-to-low range, price as % of each, and margin of safety against
+  the bear case = 1 - price / bear value (negative when the price is above it). Label "Owner's scenarios, entered
+  <date>". None: "no owner scenarios entered". Some but not all: "incomplete ... not used". Never filled by code.
+- **Lender table:** lasting ROE 10% to 22% (2-point steps) x cost of equity low / base / high, growth = risk-free
+  (as step 2). P/B = (ROE - g) / (cost of equity - g) (Gordon growth on book value, the standard justified P/B);
+  value per share = P/B x book value per share (owners' equity on the latest balance sheet / share count). Cost of
+  equity <= g or ROE <= g: "not computed". Last 12 months' ROE printed under it. Owner scenarios are not used for
+  lenders (they are growth and return on new capital cases).
+- **Features (new only):** val_whatif_value_g0, val_whatif_value_g10, val_whatif_value_g20 (base WACC, per share);
+  val_scenario_bear, val_scenario_base, val_scenario_bull, val_margin_vs_bear (only with all three scenarios);
+  lenders val_whatif_value_roe14, val_whatif_value_roe18. Existing features unchanged.
+- **Stock page:** new block "Value range" under "What the price assumes", headed "What-if value under stated
+  assumptions. Not a forecast.": feature rows, the table (read back from the analyst text by whatif_tables, no maths
+  in the page), and the analyst's notes (bridge, stale price, implied growth, scenarios).
+- **NIFTYBEES wording fix:** portfolio_limits.json said NIFTYBEES was "confirmed by the owner". It was not. New version
+  2026-11-30 says "NIFTYBEES listed as a Nifty 50 index fund (public knowledge, entered by the build chat on 26 Nov
+  2026; owner to confirm)"; 2026-11-26.2 kept in history/. Behaviour unchanged. Open item: owner to confirm.
+- **First real run, 30 Nov 2026 (closes of 13 Nov, stale; not verified):** re-checker and consistency pass, no veto.
+  TCS: lead ROIC including leases 74.6%; WACC 9.8% / 11.2% / 12.6%; price Rs 2,410; 0% growth Rs 1,587 / 1,404 /
+  1,262; nearest row 10% (Rs 2,562 at base, price 94%); implied growth 6.7% / 9.1% / 11.4%. TITAN: lead ROIC
+  including leases and gold on loan 15.6%; debt in the bridge Rs 39,716 crore; price Rs 4,855.30; 0% growth Rs 368 /
+  281 / 211 (price 1,320% to 2,296%); nearest row 40%; implied growth 38.2% / 44.9% / 53.4%. M&MFIN: book value per
+  share Rs 197.79, price Rs 287.50, growth = risk-free 5.34%; ROE 14% Rs 186 and 18% Rs 272 at base cost of equity
+  14.5%; nearest row ROE 18%; last 12 months' ROE 13.8%. No owner scenarios entered for any of them.
