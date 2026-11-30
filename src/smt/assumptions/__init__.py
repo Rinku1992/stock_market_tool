@@ -148,3 +148,77 @@ def set_sector(symbol: str, sector: str, today: date, folder: Path = FOLDER) -> 
             shutil.copy2(path, target)
     path.write_text(json.dumps(doc, indent=2) + "\n")
     return doc
+
+
+# ---------------------------------------------------------------- owner valuation scenarios
+
+SCENARIOS = "scenarios"
+CASES = ("bear", "base", "bull")
+SCENARIO_YEARS = (10, 15)
+LEAD = "lead ROIC"
+GROWTH_PCT = (-10.0, 60.0)  # same range as the implied growth solver
+RETURN_PCT = (1.0, 200.0)
+
+
+def empty_scenarios() -> dict:
+    return {"name": SCENARIOS, "version": "empty", "entered_on": None, "unit": "percent",
+            "note": ("Owner valuation scenarios, per symbol: bear, base and bull, each with growth in NOPAT a year (percent), "
+                     "years (10 or 15) and return on new capital (percent, or 'lead ROIC'). Entered only by the owner with "
+                     "`python -m smt.assumptions scenario ...`; never filled or guessed by code. A new version keeps the "
+                     "old file in history/. A run on date D uses the latest version entered on or before D."),
+            "symbols": {}}
+
+
+def _scenario_docs(folder: Path) -> list[dict]:
+    paths = [folder / f"{SCENARIOS}.json"] + sorted((folder / "history").glob(f"{SCENARIOS}_*.json"))
+    return [json.loads(p.read_text()) for p in paths if p.exists()]
+
+
+def scenarios_asof(symbol: str, as_of: date, folder: Path = FOLDER) -> dict[str, dict]:
+    """The owner's cases for one symbol from the latest version entered on or before as_of ({} if none).
+    Only cases entered on or before as_of count."""
+    ok = [d for d in _scenario_docs(folder) if d.get("entered_on") and date.fromisoformat(d["entered_on"]) <= as_of]
+    if not ok:
+        return {}
+    doc = max(ok, key=lambda d: (d["entered_on"], _seq(d["version"])))
+    cases = doc.get("symbols", {}).get(symbol.upper(), {})
+    return {k: v for k, v in cases.items() if k in CASES and date.fromisoformat(v["entered_on"]) <= as_of}
+
+
+def set_scenario(symbol: str, case: str, growth: float, years: int, ret: str | float, today: date,
+                 folder: Path = FOLDER) -> dict:
+    """Write a new scenarios version with one case set. growth and ret in percent; ret may be LEAD."""
+    symbol = symbol.strip().upper()
+    if not symbol:
+        raise ValueError("symbol is required")
+    if case not in CASES:
+        raise ValueError(f"case must be one of {', '.join(CASES)}")
+    if not GROWTH_PCT[0] <= growth <= GROWTH_PCT[1]:
+        raise ValueError(f"growth {growth} looks wrong: enter percent between {GROWTH_PCT[0]} and {GROWTH_PCT[1]}")
+    if years not in SCENARIO_YEARS:
+        raise ValueError(f"years must be 10 or 15, not {years}")
+    if isinstance(ret, str):
+        if ret.strip().lower() not in ("lead", LEAD.lower()):
+            raise ValueError("return must be a number in percent or 'lead'")
+        ret = LEAD
+    elif not RETURN_PCT[0] <= ret <= RETURN_PCT[1]:
+        raise ValueError(f"return {ret} looks wrong: enter percent between {RETURN_PCT[0]} and {RETURN_PCT[1]}")
+    path = folder / f"{SCENARIOS}.json"
+    old = json.loads(path.read_text()) if path.exists() else empty_scenarios()
+    doc = json.loads(json.dumps(old))
+    taken = {d.get("version") for d in _scenario_docs(folder)}
+    v, i = today.isoformat(), 1
+    while (v if i == 1 else f"{v}.{i}") in taken:
+        i += 1
+    doc["version"] = v if i == 1 else f"{v}.{i}"
+    doc["entered_on"] = today.isoformat()
+    doc.setdefault("symbols", {}).setdefault(symbol, {})[case] = {
+        "growth": growth, "years": years, "return": ret, "entered_on": today.isoformat()}
+    if path.exists():
+        hist = folder / "history"
+        hist.mkdir(parents=True, exist_ok=True)
+        target = hist / f"{SCENARIOS}_{old.get('version', 'none')}.json"
+        if not target.exists():
+            shutil.copy2(path, target)
+    path.write_text(json.dumps(doc, indent=2) + "\n")
+    return doc

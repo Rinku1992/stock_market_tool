@@ -1,6 +1,6 @@
 {
   "name": "portfolio_limits",
-  "version": "2026-11-26.2",
+  "version": "2026-11-30",
   "label": "owner settings, starting values",
   "account_alias": "main",
   "limits": {
@@ -8,7 +8,7 @@
     "single_sector": 0.3,
     "top_five": 0.5
   },
-  "note": "Concentration limits for the position size analyst. They describe how concentrated the owner is willing to be; they are not measured from data, so the owner sets and changes them. A new version keeps the old file in history/. diversified_funds: owner list of symbols (such as index ETFs) that are funds; sector 'diversified fund', no single-stock limit, still counted in weights, risk share and the top five. NIFTYBEES confirmed by the owner as an index fund (26 Nov 2026).",
+  "note": "Concentration limits for the position size analyst. They describe how concentrated the owner is willing to be; they are not measured from data, so the owner sets and changes them. A new version keeps the old file in history/. diversified_funds: owner list of symbols (such as index ETFs) that are funds; sector 'diversified fund', no single-stock limit, still counted in weights, risk share and the top five. NIFTYBEES listed as a Nifty 50 index fund (public knowledge, entered by the build chat on 26 Nov 2026; owner to confirm).",
   "diversified_funds": [
     "NIFTYBEES"
   ]

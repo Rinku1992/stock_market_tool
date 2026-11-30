@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from smt.analysts.reverse_valuation import WHATIF_HEAD, whatif_tables
 from smt.router import LENDER, REAL_ESTATE
 from smt.schema import Call
 
@@ -30,7 +31,14 @@ REPORTS_DIR = Path(__file__).resolve().parents[2] / "reports"
 NA = "not available"
 BANNED = re.compile(r"\bbuy\b|\bsell\b|\btarget|\bfair value\b|\brecommend", re.I)
 FOOTER = "Facts and views from code. Not investment advice. Weights version {}."
-GROUPS = ["Clean numbers", "Cash", "Returns", "Price", "What the price assumes"]
+GROUPS = ["Clean numbers", "Cash", "Returns", "Price", "What the price assumes", "Value range"]
+INTRO = {"Value range": WHATIF_HEAD}
+# sentences of the reverse valuation text copied under the value range block (text only, no maths)
+VR_NOTES = ("Value per share if", "Value per share =", "Each cell:", "The engine does not pick", "Stale price:",
+            "Real estate: profit is lumpy (booked on handover), so this value range", "Growth adds no value here",
+            "No positive value", "Not computed: cost of equity", "For comparison, implied growth from above",
+            "Owner scenarios:", "Owner's scenarios, entered", "Margin of safety against the bear case",
+            "The last 12 months' ROE", "Value range: not computed")
 CHECK_PARTS = [("Review veto", "veto"), ("Re-checker and evidence auditor (fails first)", "results"),
                ("Checks written by analysts", "analysts"), ("Stale or missing data", "flags")]
 NO_SOURCE = "no valid source"
@@ -52,6 +60,7 @@ FMT = {
     "r2": lambda v: f"{v:.2f}",
     "pts": lambda v: f"{v * 100:+.1f} points",
     "days": lambda v: f"{v:.0f} days",
+    "rs": lambda v: f"Rs {v:,.0f}",
 }
 
 
@@ -82,6 +91,7 @@ class Page:
     grade_reasons: list[str] = field(default_factory=list)
     data: list[tuple[str, str, str, str]] = field(default_factory=list)  # freshness table: dataset, detail, status, reason
     position: list[tuple[str, str]] = field(default_factory=list)  # portfolio desk findings, only when held
+    tables: dict[str, list] = field(default_factory=dict)  # group -> [(header, rows)] read from analyst text
 
 
 # ---------------------------------------------------------------- building the page from one run
@@ -233,6 +243,21 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
         add("What the price assumes", "Growth a year the price assumes, 15 years (lead ROIC)", "val_implied_growth_15y",
             "pct", "base WACC", "implied growth")
 
+    # 6. value range
+    if lender:
+        for name, roe in (("val_whatif_value_roe14", "14%"), ("val_whatif_value_roe18", "18%")):
+            add("Value range", f"Value per share if lasting ROE is {roe}", name, "rs",
+                "base cost of equity, growth = risk-free", "value range")
+    else:
+        for name, g in (("val_whatif_value_g0", "0%"), ("val_whatif_value_g10", "10%"), ("val_whatif_value_g20", "20%")):
+            add("Value range", f"Value per share at {g} growth a year for 10 years", name, "rs",
+                "base WACC, return on new capital = lead ROIC", "value range")
+        if feat("val_scenario_base") is not None:
+            for c in ("bear", "base", "bull"):
+                add("Value range", f"Owner's {c} case, value per share", f"val_scenario_{c}", "rs", "base WACC")
+            add("Value range", "Margin of safety against the bear case", "val_margin_vs_bear", "spct",
+                "1 - price / bear value", "margin of safety")
+
     notes = {}
     rd_line = next((s for s in re.split(r"(?<=\.) (?=[A-Z])", cr) if "R&D" in s and "not material" in s), None)
     if rd_line:
@@ -245,6 +270,11 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
         notes.setdefault("What the price assumes", []).append(
             "In some cases no growth rate up to 60% a year explains the price under these assumptions (see the reverse "
             "valuation text).")
+
+    vr = [x for x in re.split(r"(?<=\.) (?=[A-Z])", rvt) if x.startswith(VR_NOTES)]
+    if vr:
+        notes.setdefault("Value range", []).extend(dict.fromkeys(vr))
+    tables = {"Value range": whatif_tables(rvt)}
 
     header = [("Symbol", state["symbol"]), ("Stock type", st), ("As of", str(as_of)),
               ("Latest price", f"Rs {px.group(1)} on {px.group(2)}" if px else missing("price")),
@@ -297,7 +327,7 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
                 sources or ["none"], FOOTER.format(v.weights_version or "none"), notes, checks,
                 dict(rvw.set_aside) if rvw is not None else {}, list(v.grade_reasons),
                 [(r.dataset, r.detail, r.status, r.reason) for r in (state["grades"].table if state.get("grades") else [])],
-                position)
+                position, tables)
 
 
 # ---------------------------------------------------------------- rendering
@@ -334,11 +364,16 @@ def to_markdown(p: Page) -> str:
     for g in GROUPS:
         rows = [r for r in p.rows if r.group == g]
         out += [f"### {g}", ""]
+        if g in INTRO:
+            out += [f"**{INTRO[g]}**", ""]
         if rows:
             out += ["| Figure | Value | Basis |", "|---|---|---|"]
             out += [f"| {r.label} | {r.value} | {r.basis or '-'} |" for r in rows]
         else:
             out.append("None for this stock type.")
+        for head, trs in p.tables.get(g, []):
+            out += ["", "| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+            out += ["| " + " | ".join(r) + " |" for r in trs]
         out += [f"\n_{n}_" for n in p.notes.get(g, [])]
         out.append("")
     out += [f"## {next(n)}. Desks and analysts", ""]
@@ -397,6 +432,8 @@ def to_html(p: Page) -> str:
     for g in GROUPS:
         rows = [r for r in p.rows if r.group == g]
         out.append(f"<h3>{e(g)}</h3>")
+        if g in INTRO:
+            out.append(f"<p><strong>{e(INTRO[g])}</strong></p>")
         if rows:
             out.append("<table><tr><th>Figure</th><th>Value</th><th>Basis</th></tr>")
             for r in rows:
@@ -405,6 +442,9 @@ def to_html(p: Page) -> str:
             out.append("</table>")
         else:
             out.append("<p class='muted'>None for this stock type.</p>")
+        for head, trs in p.tables.get(g, []):
+            out.append("<table><tr>" + "".join(f"<th>{e(h)}</th>" for h in head) + "</tr>" + "".join(
+                "<tr>" + "".join(f"<td>{e(c)}</td>" for c in r) + "</tr>" for r in trs) + "</table>")
         out += [f"<p class='muted'><em>{e(n)}</em></p>" for n in p.notes.get(g, [])]
     out.append(f"<h2>{next(n)}. Desks and analysts</h2>")
     for d in p.desks:
