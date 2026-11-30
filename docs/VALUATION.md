@@ -70,6 +70,23 @@ Never a forecast, a fair value or a verdict. Lead view of capital_returns; WACC 
 - Lenders: implied lasting ROE = g + P/B x (cost of equity - g), for g = 0 and g = risk-free.
 - Flags: real estate (lumpy profit, not reliable); EBIT <= 0 (not computed); price more than 7 days old.
 
+## Value range (stage D step 1)
+
+What-if value under stated assumptions. Not a forecast. The engine never picks a case and never prints one
+number as the answer.
+- Companies: growth 0, 5, 10, 15, 20, 30, 40, 50% a year for 10 years x WACC low / base / high, same model as
+  step 2 (return on new capital = lead ROIC, then only the cost of capital). Value per share = (model EV - lead-view
+  debt - minority interest + cash, bank balances and current investments) / share count (relative_valuation's).
+  Each cell shows today's price as a % of the value; the row nearest the price (base WACC) is marked; implied
+  growth printed under it. Return on new capital <= WACC: that column shows only the 0% row. Equity <= 0: "no
+  positive value".
+- Owner scenarios (src/smt/assumptions/scenarios.json, owner-entered only, versioned, as-of): bear, base, bull
+  with growth, years (10 or 15) and return on new capital (number or lead ROIC). All three needed. Value at base
+  WACC and the WACC range; margin of safety against the bear case = 1 - price / bear value.
+- Lenders: lasting ROE 10% to 22% x cost of equity low / base / high, growth = risk-free; P/B = (ROE - g) /
+  (cost of equity - g); value per share = P/B x book value per share. Cost of equity or ROE <= g: not computed.
+- Flags as step 2 (real estate not reliable; EBIT <= 0 not computed; stale price).
+
 ## Sector rules
 
 | Type | Router rule | What changes |
@@ -88,4 +105,4 @@ Banks, insurers and holding companies get their own rules later.
 | A | earnings power, capital returns, relative valuation; lender and real estate rules; split, basis and loss traps | Built 13 Nov 2026 |
 | B | accounting adjustments: clean-up of exceptional and one-off items, lease liabilities and R&D from annual reports | Leases and R&D built 20 Nov 2026 (facts extracted and reviewed for TCS, TITAN); gold on loan and R&D materiality built 20 Nov 2026; one-off items planned |
 | C | reverse valuation: growth and returns the price implies; multiples against own history and peers | Step 1 built 23 Nov 2026: cost of capital (owner-entered inputs) and ROIC against it. Step 2 built 23 Nov 2026: no-growth share, implied growth (10 and 15 years), lenders' implied ROE. Multiples against history and peers planned |
-| D | value range and margin of safety; first directional views, only after a backtest | Planned |
+| D | value range and margin of safety; first directional views, only after a backtest | Value range built 30 Nov 2026: what-if table by growth case and WACC (lenders: lasting ROE and cost of equity), owner scenarios with margin of safety against the bear case. Directional views planned (only after a backtest) |

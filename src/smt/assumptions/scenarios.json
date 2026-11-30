@@ -1,0 +1,8 @@
+{
+  "name": "scenarios",
+  "version": "empty",
+  "entered_on": null,
+  "unit": "percent",
+  "note": "Owner valuation scenarios, per symbol: bear, base and bull, each with growth in NOPAT a year (percent), years (10 or 15) and return on new capital (percent, or 'lead ROIC'). Entered only by the owner with `python -m smt.assumptions scenario ...`; never filled or guessed by code. A new version keeps the old file in history/. A run on date D uses the latest version entered on or before D.",
+  "symbols": {}
+}

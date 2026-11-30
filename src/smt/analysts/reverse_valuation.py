@@ -17,8 +17,19 @@ Step 2: what the current price assumes (never a forecast, a fair value or a verd
   +60%) so that value = lead EV.
 - Lenders: implied ROE = g + P/B x (cost of equity - g), from P/B = (ROE - g) / (cost of equity - g), for
   g = 0 and g = risk-free.
+
+Value range (valuation question 5): what-if value under stated assumptions, never a forecast. The engine never
+picks a growth case and never prints one number as the answer.
+- Companies: for growth 0% to 50% a year for 10 years (same model as step 2, return on new capital = lead ROIC)
+  and WACC low / base / high: equity value = model EV - lead-view debt - minority interest + cash; / shares
+  (same share count as relative_valuation). Each cell also shows today's price as a % of the value.
+- Owner scenarios (src/smt/assumptions/scenarios.json, owner-entered only): bear, base, bull at base WACC and
+  the WACC range, and the margin of safety against the bear case = 1 - price / bear value.
+- Lenders: lasting ROE 10% to 22% x cost of equity low / base / high, growth = risk-free:
+  P/B = (ROE - g) / (cost of equity - g); value per share = P/B x book value per share.
 """
 
+import re
 from dataclasses import dataclass
 from datetime import date
 
@@ -26,8 +37,8 @@ from smt import assumptions
 from smt.analysts import cost_of_capital as cc
 from smt.analysts.base import AnalystContext
 from smt.analysts.market_activity import beta_1y
-from smt.analysts.valuation import (CASH_LABEL, REAL_ESTATE, _base, _cash, _cr, _ebit, _month_end, _no_data, _report,
-                                    lead_capital, market_value, roe_inputs)
+from smt.analysts.valuation import (CASH_LABEL, CRORE, REAL_ESTATE, _base, _cash, _cr, _ebit, _month_end, _no_data,
+                                    _report, lead_capital, market_value, roe_inputs, share_count)
 from smt.router import LENDER
 from smt.schema import AnalystReport
 
@@ -39,6 +50,14 @@ NO_G_HIGH = "no growth rate up to 60% a year explains the price under these assu
 NO_G_LOW = "even a fall in profit of 10% a year gives a value above the price under these assumptions"
 RF_GROWTH = "long-run growth assumed equal to the risk-free rate"
 LATER = "Long history and peers come later."
+GROWTH_CASES = (0.0, 0.05, 0.10, 0.15, 0.20, 0.30, 0.40, 0.50)
+ROE_CASES = (0.10, 0.12, 0.14, 0.16, 0.18, 0.20, 0.22)
+WHATIF_HEAD = "What-if value under stated assumptions. Not a forecast."
+NO_GROWTH_VALUE = "growth adds no value here"
+NO_POSITIVE = "no positive value"
+CELL_NC = "not computed"
+NEAREST = " (nearest to today's price)"
+NO_SCENARIOS = "no owner scenarios entered"
 
 
 # ---------------------------------------------------------------- pure maths (step 2)
@@ -89,6 +108,39 @@ def implied_roe(pb: float, ke: float, g: float) -> float | None:
     return g + pb * (ke - g)
 
 
+def per_share(model_ev: float, debt: float, mi: float, cash: float, shares: float) -> float:
+    """Equity value per share = (model EV - debt - minority interest + cash) / shares."""
+    return (model_ev - debt - mi + cash) / shares
+
+
+def whatif_cell(nopat0: float, g: float, r: float, w: float, n: int, bridge: tuple[float, float, float],
+                shares: float) -> float | str:
+    """Value per share for one growth case and one WACC; NO_GROWTH_VALUE when r <= WACC and g != 0;
+    NO_POSITIVE when the equity value is not above zero."""
+    if r <= w and g != 0:
+        return NO_GROWTH_VALUE
+    v = per_share(value_with_growth(nopat0, g, r, w, n), *bridge, shares)
+    return v if v > 0 else NO_POSITIVE
+
+
+def lender_value(roe: float, ke: float, g: float, bvps: float) -> float | str:
+    """P/B = (ROE - g) / (cost of equity - g); value per share = P/B x book value per share."""
+    if ke <= g or roe <= g:
+        return CELL_NC
+    return (roe - g) / (ke - g) * bvps
+
+
+def nearest_row(rows: list[list[float | str]], price: float, col: int = 1) -> int | None:
+    """Index of the row whose value in column col is nearest to the price (numbers only)."""
+    got = [(abs(r[col] - price), i) for i, r in enumerate(rows) if isinstance(r[col], float)]
+    return min(got)[1] if got else None
+
+
+def margin_of_safety(value: float, price: float) -> float:
+    """1 - price / value: positive when the price is below the value, negative when above."""
+    return 1 - price / value
+
+
 # ---------------------------------------------------------------- text helpers
 
 def _p(x: float) -> str:
@@ -105,6 +157,38 @@ def _pts(x: float) -> str:
 
 def _range(lo: float, base: float, hi: float) -> str:
     return f"{_p(lo)} to {_p(hi)} (base {_p(base)})"
+
+
+def _rs(v: float) -> str:
+    return f"Rs {v:,.0f}"
+
+
+def _vcell(v: float | str, price: float) -> str:
+    return f"{_rs(v)} (price is {price / v:.0%})" if isinstance(v, float) else v
+
+
+def _table(kind: str, cols: str, labels: list[str], rows: list[list[float | str]], price: float) -> tuple[str, int | None]:
+    """One sentence the stock page can read back as a table (see whatif_tables)."""
+    near = nearest_row(rows, price)
+    body = "; ".join(f"{lab}{NEAREST if i == near else ''}: " + " / ".join(_vcell(c, price) for c in row)
+                     for i, (lab, row) in enumerate(zip(labels, rows)))
+    return f"Value per share by {kind} (columns: {cols}): {body}.", near
+
+
+_TABLE = re.compile(r"Value per share by (growth case|lasting ROE case) \(columns: ([^)]*)\): ([^.]*)\.")
+
+
+def whatif_tables(text: str) -> list[tuple[list[str], list[list[str]]]]:
+    """Read the value tables back out of the finding text (display only, no maths): (header, rows)."""
+    out = []
+    for m in _TABLE.finditer(text or ""):
+        head = ["Growth a year, 10 years" if m.group(1) == "growth case" else "Lasting ROE"] + m.group(2).split(" / ")
+        rows = []
+        for r in m.group(3).split("; "):
+            lab, cells = r.split(": ", 1)
+            rows.append([lab] + cells.split(" / "))
+        out.append((head, rows))
+    return out
 
 
 def _cell(s: Solved) -> str:
@@ -136,7 +220,7 @@ def reverse_valuation(ctx: AnalystContext) -> AnalystReport:
         if b.st.label == LENDER:
             _step2_lender(ctx, b, s1, parts, gaps, feats)
         else:
-            _step2(b, s1, parts, gaps, feats)
+            _step2(ctx, b, s1, parts, gaps, feats)
     return _report(ctx, AID, " ".join(parts), b, gaps, feats)
 
 
@@ -233,7 +317,7 @@ def lead_ev(b, lead, mcap_value: float) -> tuple[float | None, str, list[str]]:
     cash, cash_missing = _cash(b.fin, end)
     if cash is None:
         return None, "", [f"lead EV: cash not filed on {end}"]
-    mi = b.fin.get(end, "I", "minority_interest")
+    mi = b.fin.get(end, "I", "minority_interest")  # same lines as the value range bridge (_value_range)
     gaps = [f"lead EV: {m} not filed; left out of cash" for m in cash_missing]
     if mi is None:
         gaps.append("lead EV: minority interest not filed; left out")
@@ -258,17 +342,24 @@ def _yoy(b, end: date) -> str:
             f"against 12 months to {prev}). {LATER}")
 
 
-def _step2(b, s1: Step1, parts, gaps, feats) -> None:
-    """What the price assumes, for a company."""
+def _vr_not(parts, gaps, why: str) -> None:
+    parts.append(f"{WHATIF_HEAD} Value range: not computed ({why}).")
+    gaps.append(f"value range: not computed ({why})")
+
+
+def _step2(ctx, b, s1: Step1, parts, gaps, feats) -> None:
+    """What the price assumes, for a company; then the value range."""
     lead = s1.lead
     if s1.wacc is None:
         why = s1.wacc_why or "no WACC"
         parts.append(f"What the price assumes: not computed ({why}).")
         gaps.append(f"implied growth: not computed ({why})")
+        _vr_not(parts, gaps, why)
         return
     if lead.ebit <= 0:
         parts.append(f"What the price assumes: not computed (12-month EBIT is {_cr(lead.ebit)}, not positive).")
         gaps.append("implied growth: 12-month EBIT is not positive")
+        _vr_not(parts, gaps, f"12-month EBIT is {_cr(lead.ebit)}, not positive")
         return
     ev, ev_text, ev_gaps = lead_ev(b, lead, s1.mcap.value)
     gaps += ev_gaps
@@ -276,6 +367,7 @@ def _step2(b, s1: Step1, parts, gaps, feats) -> None:
         parts.append("What the price assumes: not computed (" + ("lead EV not available" if ev is None
                                                                  else f"lead EV is {_cr(ev)}, not positive") + ").")
         gaps.append("implied growth: no positive lead EV")
+        _vr_not(parts, gaps, "lead EV not available" if ev is None else f"lead EV is {_cr(ev)}, not positive")
         return
     nopat0 = lead.ebit * (1 - lead.tax_rate)
     w_lo, w_base, w_hi = s1.wacc
@@ -292,13 +384,14 @@ def _step2(b, s1: Step1, parts, gaps, feats) -> None:
     parts.append(s)
     feats["val_no_growth_share"] = share[w_base]
 
-    rows, notes = [], set()
+    rows, notes, lead_cells = [], set(), []
     for view, r in lead.views.items():
         cells = [implied_growth(ev, nopat0, r, w, YEARS) for w in s1.wacc]
         notes |= {c.why for c in cells if c.why}
         rows.append(f"return on new capital = ROIC {view} {_p(r)}" + (" (lead)" if view == lead.view else "")
                     + ": " + " / ".join(_cell(c) for c in cells))
         if view == lead.view:
+            lead_cells = cells
             for key, c in zip(("val_implied_growth_10y_low", "val_implied_growth_10y", "val_implied_growth_10y_high"),
                               cells):
                 if c.g is not None:
@@ -320,6 +413,97 @@ def _step2(b, s1: Step1, parts, gaps, feats) -> None:
         text += f" Below -10%: {NO_G_LOW}."
     parts.append(text)
     parts.append(_yoy(b, lead.end))
+    _value_range(ctx, b, s1, nopat0, lead_cells, parts, gaps, feats)
+
+
+def _price_flags(s1: Step1, b, parts) -> None:
+    for g in s1.mcap.gaps:
+        if g.startswith("price:"):
+            parts.append(f"Stale price: {g[len('price: '):]}, so the 'price is' figures use an old price.")
+    if b.st.label == REAL_ESTATE:
+        parts.append("Real estate: profit is lumpy (booked on handover), so this value range is not reliable.")
+
+
+def _value_range(ctx, b, s1: Step1, nopat0: float, implied: list[Solved], parts, gaps, feats) -> None:
+    """What-if value per share by growth case and WACC; then the owner's scenarios."""
+    lead, (w_lo, w_base, w_hi) = s1.lead, s1.wacc
+    shares, sh_date, _ = share_count(b.fin)
+    end = lead.end
+    cash, _ = _cash(b.fin, end)
+    if shares is None or cash is None:
+        _vr_not(parts, gaps, "no usable share count" if shares is None else f"cash not filed on {end}")
+        return
+    mi = b.fin.get(end, "I", "minority_interest")
+    bridge = (lead.debt[0], mi or 0.0, cash)
+    price = s1.mcap.value / shares
+    r = lead.views[lead.view]
+    parts.append(f"{WHATIF_HEAD} Value per share if NOPAT grows at each rate a year for {YEARS} years, return on new "
+                 f"capital = lead ROIC {lead.view} {_p(r)}; after year {YEARS} new capital earns only the cost of capital "
+                 f"(same model as above). Value per share = (model EV - debt {_cr(bridge[0])} ({lead.view}) - minority "
+                 f"interest {_cr(mi)} + {CASH_LABEL} {_cr(cash)} on {end}) / {shares / CRORE:,.2f} crore shares from the "
+                 f"filing for {sh_date}; today's price Rs {price:,.2f} (market value / shares). Each cell: value per share "
+                 f"(today's price as a % of it). The engine does not pick a case.")
+    _price_flags(s1, b, parts)
+    rows = [[whatif_cell(nopat0, g, r, w, YEARS, bridge, shares) for w in s1.wacc] for g in GROWTH_CASES]
+    labels = [f"{g:.0%} a year" for g in GROWTH_CASES]
+    sentence, _ = _table("growth case", f"WACC low {_p(w_lo)} / base {_p(w_base)} / high {_p(w_hi)}", labels, rows, price)
+    parts.append(sentence)
+    if any(r <= w for w in s1.wacc):
+        parts.append(f"Growth adds no value here: in a column where return on new capital {_p(r)} is not above WACC, "
+                     f"only the 0% row is shown.")
+    if any(c == NO_POSITIVE for row in rows for c in row):
+        parts.append("No positive value: model EV is not above debt + minority interest - cash in that cell.")
+    parts.append(f"For comparison, implied growth from above ({YEARS} years, lead ROIC, WACC low / base / high): "
+                 + " / ".join(_cell(c) for c in implied) + ".")
+    for g, key in ((0.0, "val_whatif_value_g0"), (0.10, "val_whatif_value_g10"), (0.20, "val_whatif_value_g20")):
+        v = rows[GROWTH_CASES.index(g)][1]
+        if isinstance(v, float):
+            feats[key] = v
+    _scenarios(ctx, s1, nopat0, bridge, shares, price, parts, gaps, feats)
+
+
+def _scenarios(ctx, s1: Step1, nopat0, bridge, shares, price, parts, gaps, feats) -> None:
+    cases = assumptions.scenarios_asof(ctx.symbol, ctx.as_of, assumptions.FOLDER)
+    if not cases:
+        parts.append(f"Owner scenarios: {NO_SCENARIOS}.")
+        return
+    missing = [c for c in assumptions.CASES if c not in cases]
+    if missing:
+        parts.append(f"Owner scenarios: incomplete (entered: {', '.join(c for c in assumptions.CASES if c in cases)}; "
+                     f"missing: {', '.join(missing)}), so not used.")
+        gaps.append(f"owner scenarios: {', '.join(missing)} not entered")
+        return
+    dates = sorted({cases[c]["entered_on"] for c in assumptions.CASES})
+    lead = s1.lead
+    out, base_vals = [], {}
+    for c in assumptions.CASES:
+        x = cases[c]
+        g, n = x["growth"] / 100, x["years"]
+        r = lead.views[lead.view] if x["return"] == assumptions.LEAD else x["return"] / 100
+        rl = f"lead ROIC {_p(r)}" if x["return"] == assumptions.LEAD else _p(r)
+        vals = []
+        for w in s1.wacc:
+            v = per_share(value_with_growth(nopat0, g, r, w, n), *bridge, shares)
+            vals.append(v if v > 0 else NO_POSITIVE)
+        base_vals[c] = vals[1]
+        v = lambda x: _rs(x) if isinstance(x, float) else x
+        s = (f"{c}: growth {_p(g)} a year for {n} years, return on new capital {rl}: {_vcell(vals[1], price)} at base "
+             f"WACC, {v(vals[2])} to {v(vals[0])} for WACC high to low")
+        if r <= s1.wacc[1]:
+            s += f"; return on new capital is not above base WACC, so {NO_GROWTH_VALUE}"
+        out.append(s)
+        if isinstance(vals[1], float):
+            feats[f"val_scenario_{c}"] = vals[1]
+    parts.append(f"Owner's scenarios, entered {' to '.join([dates[0], dates[-1]] if len(dates) > 1 else dates)}: "
+                 + "; ".join(out) + ".")
+    bear = base_vals["bear"]
+    if isinstance(bear, float):
+        m = margin_of_safety(bear, price)
+        feats["val_margin_vs_bear"] = m
+        parts.append(f"Margin of safety against the bear case: {_p(m)} (1 - price Rs {price:,.2f} / bear value "
+                     f"{_rs(bear)} at base WACC; negative when the price is above it).")
+    else:
+        parts.append("Margin of safety against the bear case: not computed (bear case has no positive value).")
 
 
 def _step2_lender(ctx, b, s1: Step1, parts, gaps, feats) -> None:
@@ -352,3 +536,33 @@ def _step2_lender(ctx, b, s1: Step1, parts, gaps, feats) -> None:
         parts.append(f"The price assumes a lasting ROE of {_p(min(vals))} to {_p(max(vals))}. {last}")
     else:
         gaps.append("implied ROE: cost of equity is not above growth")
+    _lender_range(b, s1, mcap, eq, end, roe, parts, gaps, feats)
+
+
+def _lender_range(b, s1: Step1, mcap, eq: float, end, roe, parts, gaps, feats) -> None:
+    """What-if value per share by lasting ROE and cost of equity, growth = risk-free."""
+    shares, sh_date, _ = share_count(b.fin)
+    if shares is None:
+        _vr_not(parts, gaps, "no usable share count")
+        return
+    s1.mcap = mcap
+    bvps, price, g = eq / shares, mcap.value / shares, s1.rf
+    parts.append(f"{WHATIF_HEAD} Value per share if the lender earns each lasting ROE: P/B = (ROE - growth) / (cost of "
+                 f"equity - growth), {RF_GROWTH} ({_p2(g)}); value per share = P/B x book value per share Rs {bvps:,.2f} "
+                 f"(owners' equity {_cr(eq)} on {end} / {shares / CRORE:,.2f} crore shares from the filing for "
+                 f"{sh_date}); today's price Rs {price:,.2f} (market value / shares). Each cell: value per share "
+                 f"(today's price as a % of it). The engine does not pick a case.")
+    _price_flags(s1, b, parts)
+    rows = [[lender_value(r, k, g, bvps) for k in s1.ke] for r in ROE_CASES]
+    ke = s1.ke
+    sentence, _ = _table("lasting ROE case", f"cost of equity low {_p(ke[0])} / base {_p(ke[1])} / high {_p(ke[2])}",
+                         [f"ROE {r:.0%}" for r in ROE_CASES], rows, price)
+    parts.append(sentence)
+    if any(c == CELL_NC for row in rows for c in row):
+        parts.append("Not computed: cost of equity or ROE is not above growth in that cell.")
+    parts.append(f"The last 12 months' ROE was {_p(roe)}." if roe is not None
+                 else "The last 12 months' ROE is not computed.")
+    for r, key in ((0.14, "val_whatif_value_roe14"), (0.18, "val_whatif_value_roe18")):
+        v = rows[ROE_CASES.index(r)][1]
+        if isinstance(v, float):
+            feats[key] = v
