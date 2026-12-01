@@ -57,6 +57,10 @@ class Item:
     consolidated_section_only: bool = True
     prefer: str | None = None  # a page whose header matches this is picked first
     absent: str | None = None  # a sentence saying the item does not exist (searched on every page when not found)
+    kind: str = "number"  # "number" (value + unit), "category" (value_text from allowed), "name" (value_text as printed)
+    allowed: tuple[str, ...] = ()  # the fixed list for a category
+    latest_year_only: bool = False  # the auditor's report covers only the report's own year
+    by_code: bool = False  # found by code search on the PDF text; never sent to the LLM
 
 
 ITEMS = (
@@ -77,7 +81,35 @@ ITEMS = (
     Item("rnd_expenditure", "Total research and development (R&D) expenditure for the year, consolidated",
          (r"research and development|\bR\s*&\s*D\b", r"consolidated"), consolidated_section_only=False),
 )
-ITEM_BY_NAME = {i.name: i for i in ITEMS}
+
+# Forensic notes (valuation question 1 / forensic accounts). Numbers: only a total PRINTED on the page; the LLM never
+# adds. Auditor items are found by code (consolidated auditor's report pages), not by keywords alone.
+_NO_SUM = " Only a total printed on the page; never add figures up. If no total is printed, put the item in not_found."
+FORENSIC_ITEMS = (
+    Item("contingent_liabilities_total", "Total contingent liabilities at the year end (the note's printed total)." + _NO_SUM,
+         (r"contingent\s+liabilit",)),
+    Item("related_party_loans_outstanding", "Loans and advances given to related parties, outstanding at the year end "
+         "(the printed total)." + _NO_SUM, (r"related\s+part", r"\bloans?\b")),
+    Item("related_party_purchases", "Purchases of goods and services from related parties during the year (the printed "
+         "total)." + _NO_SUM, (r"related\s+part", r"purchase")),
+    Item("related_party_sales", "Sales of goods and services (revenue) to related parties during the year (the printed "
+         "total)." + _NO_SUM, (r"related\s+part", r"\bsales?\b|revenue|rendering of services")),
+    Item("borrowing_costs_capitalised", "Borrowing costs capitalised during the year", (r"borrowing\s+costs?", r"capitali[sz]")),
+    Item("auditor_opinion", "The auditor's opinion on the CONSOLIDATED financial statements", (), kind="category",
+         allowed=("unmodified", "qualified", "adverse", "disclaimer"), latest_year_only=True),
+    Item("emphasis_of_matter", "Whether the auditor's report on the CONSOLIDATED financial statements has an Emphasis of "
+         "Matter paragraph", (), kind="category", allowed=("yes", "no"), latest_year_only=True),
+    Item("auditor_firm", "The name of the audit firm that signed the report on the CONSOLIDATED financial statements, as "
+         "printed", (), kind="name", latest_year_only=True),
+    Item("contingent_unquantified_matter", "Whether the CONSOLIDATED contingent liabilities note lists a matter with no "
+         "amount", (), kind="category", allowed=("yes", "no"), latest_year_only=True, by_code=True),
+    Item("auditor_other_matter", "Whether the auditor's report on the CONSOLIDATED financial statements has an 'Other "
+         "Matter' heading", (), kind="category", allowed=("yes", "no"), latest_year_only=True, by_code=True),
+)
+FORENSIC_NUMBERS = tuple(i for i in FORENSIC_ITEMS if i.kind == "number")
+FORENSIC_TEXT = tuple(i for i in FORENSIC_ITEMS if i.kind != "number" and not i.by_code)
+FORENSIC_CODE = tuple(i for i in FORENSIC_ITEMS if i.by_code)
+ITEM_BY_NAME = {i.name: i for i in ITEMS + FORENSIC_ITEMS}
 
 
 def pdf_pages(path: str | Path) -> list[str]:
@@ -174,6 +206,295 @@ Answer with this JSON only:
 {{"facts": [{{"item": "...", "fiscal_year_end": "YYYY-MM-DD", "value": 0, "unit": "crore", "page": 0, "quote": "..."}}], "not_found": ["..."]}}
 
 {body}"""
+
+
+_AUDIT_START = re.compile(r"report\s+on\s+the\s+audit\s+of\s+the\s+consolidated\s+financial\s+statements", re.I)
+_SIGNED = re.compile(r"firm.{0,5}s?\s+registration\s+n", re.I)
+_MODIFIED = re.compile(r"basis\s+for\s+(qualified|adverse)\s+opinion|disclaimer\s+of\s+opinion|"
+                       r"do\s+not\s+express\s+an\s+opinion", re.I)
+_EOM = re.compile(r"emphasis\s+of\s+matter", re.I)
+AUDIT_REPORT_MAX_PAGES = 12
+
+
+def audit_report_pages(pages: list[str]) -> list[int]:
+    """The main report on the CONSOLIDATED financial statements: from the page with "Report on the Audit of the
+    Consolidated Financial Statements" to the first page after it with the firm's registration number (the
+    signature). Annexures after the signature are not part of it. [] when not found."""
+    for i, t in enumerate(pages, 1):
+        if _AUDIT_START.search(t):
+            for j in range(i, min(i + AUDIT_REPORT_MAX_PAGES, len(pages) + 1)):
+                if _SIGNED.search(pages[j - 1]):
+                    return list(range(i, j + 1))
+            return []
+    return []
+
+
+def auditor_call_pages(pages: list[str]) -> list[int]:
+    """Pages sent for opinion, emphasis of matter and firm: the first page (opinion paragraph), the signature page,
+    and any page in the report naming a modified opinion or an Emphasis of Matter."""
+    rng = audit_report_pages(pages)
+    if not rng:
+        return []
+    extra = [n for n in rng if _MODIFIED.search(pages[n - 1]) or _EOM.search(pages[n - 1])]
+    return sorted({rng[0], rng[-1], *extra})
+
+
+def emphasis_by_code(pages: list[str]) -> dict | None:
+    """"no" when the words "Emphasis of Matter" are on no page of the consolidated auditor's report (a code finding,
+    held for the owner to confirm). None when the report is not found or the words are there (the LLM is asked)."""
+    rng = audit_report_pages(pages)
+    if not rng or any(_EOM.search(pages[n - 1]) for n in rng):
+        return None
+    return {"item": "emphasis_of_matter", "value_text": "no", "page": rng[0], "quote": None,
+            "check_note": f"needs review: code found no 'Emphasis of Matter' on the consolidated auditor's report pages "
+                          f"{rng[0]} to {rng[-1]}"}
+
+
+# ---------------------------------------------------------------- items found by code search (no LLM)
+
+_CL_HEADING = re.compile(r"^\s*(\d{1,2})\s*[).]?\s+(commitments\s+and\s+contingenc\w*|contingent\s+liabilit\w*"
+                         r"(\s+and\s+commitments)?)\s*$", re.I | re.M)
+_LABEL = re.compile(r"^[ \t•]*(\(?[a-z]\)|[a-z]\.)\s+", re.M)  # a) (b) g.
+_SUBHEAD = re.compile(r"^[ ]*[\t•][ \t•]*([A-Z][^.\n]{2,60})[ ]*$", re.M)  # tab-led title
+_BULLET = re.compile(r"^[ ]*[•][ \t]*", re.M)
+_AMOUNT = re.compile(r"(?:`|₹|\bRs\.?|\bINR|US\s?\$|\$|(?<![A-Za-z])H)\s?\d|\d[\d,.]*\s*(?:crores?|lakhs?|millions?|billions?)\b",
+                     re.I)
+_REFER_ONLY = re.compile(r"^\s*refer\s+note\s+\d+\w*\s*\.?\s*$", re.I)
+_OTHER_MATTER = re.compile(r"^\s*Other\s+Matters?\s*$", re.M)
+_ABBR = {"rs", "no", "nos", "ltd", "pvt", "co", "inc", "mr", "mrs", "ms", "dr", "st", "vs", "viz", "etc", "corp", "sr",
+         "jr", "i.e", "e.g", "u.s", "u.k", "w.e.f", "approx", "govt", "dept"}
+_GAP_NUMBER = re.compile(r"(?<![\d,.])\d{1,3} \d{3}(?![\d,])")  # "1 366": a number broken by the PDF text layer
+CL_NOTE_MAX_PAGES = 4
+
+
+def first_sentence(text: str, start: int) -> str | None:
+    """The first sentence of text from start, exactly as printed (a slice of the page text, line breaks kept).
+    None when no sentence end is found on the page."""
+    while start < len(text) and text[start] in " \t\n•":
+        start += 1
+    for m in re.finditer(r"\.(?=\s+[A-Z(“\"‘]|\s*$)", text[start:]):
+        end = start + m.start()
+        word = re.search(r"([A-Za-z.]+)$", text[start:end])
+        w = word.group(1).lower() if word else ""
+        if w in _ABBR or len(w) == 1:
+            continue
+        return text[start:end + 1]
+    return None
+
+
+def has_gap_number(quote: str | None) -> bool:
+    return bool(quote) and bool(_GAP_NUMBER.search(quote))
+
+
+def contingent_note(pages: list[str]) -> tuple[int, str, list[tuple[int, int]]] | None:
+    """(note number, text, [(page, offset in text where the page starts)]) of the contingent liabilities note in the
+    consolidated statements: from its heading to the heading of the next note (at most 4 pages). None if not found."""
+    for i, t in enumerate(pages, 1):
+        if not is_consolidated_page(t):
+            continue
+        m = _CL_HEADING.search(t)
+        if not m:
+            continue
+        num = int(m.group(1))
+        nxt = re.compile(rf"^\s*{num + 1}\s*[).]?\s+\S", re.M)
+        text, spans = "", []
+        for j in range(i, min(i + CL_NOTE_MAX_PAGES, len(pages) + 1)):
+            body = pages[j - 1][m.end():] if j == i else pages[j - 1]
+            base = m.end() if j == i else 0
+            spans.append((j, len(text) - base))
+            e = nxt.search(body)
+            text += (body[:e.start()] if e else body) + "\n"
+            if e:
+                break
+        return num, text, spans
+    return None
+
+
+def _page_at(spans: list[tuple[int, int]], pos: int) -> tuple[int, int]:
+    """(page, offset on that page) of position pos in the joined note text."""
+    page, base = spans[0]
+    for p, b in spans:
+        if b <= pos:
+            page, base = p, b
+    return page, pos - base
+
+
+def note_matters(text: str) -> list[tuple[int, int, int]]:
+    """(start of the matter's body, end, start of its label) for each labelled matter in the note: lettered items
+    (a), b), g.), bullet points and tab-led sub-headings. The whole note when nothing is labelled."""
+    marks = sorted({(m.start(), m.end()) for r in (_LABEL, _SUBHEAD, _BULLET) for m in r.finditer(text)})
+    if not marks:
+        return [(0, len(text), 0)]
+    out = []
+    for k, (s, e) in enumerate(marks):
+        body_start = e if not _SUBHEAD.match(text, s) else text.find("\n", s) + 1
+        end = marks[k + 1][0] if k + 1 < len(marks) else len(text)
+        if body_start < end:
+            out.append((body_start, end, s))
+    return out
+
+
+def unquantified_by_code(pages: list[str]) -> dict:
+    """contingent_unquantified_matter: "yes" when a labelled matter in the consolidated contingent liabilities note
+    has no amount anywhere in its text (a matter that only says "Refer note N" is a cross-reference, not a matter).
+    Quote = its first sentence, word for word. "not found" when the note is not found; never "no" then."""
+    note = contingent_note(pages)
+    if note is None:
+        return {"item": "contingent_unquantified_matter", "value_text": None, "page": None, "quote": None,
+                "check_note": f"{NOT_FOUND}: no contingent liabilities note found in the consolidated statements"}
+    num, text, spans = note
+    first, last = spans[0][0], spans[-1][0]
+    found = [(s, e) for s, e, _ in note_matters(text)
+             if not _AMOUNT.search(text[s:e]) and not _REFER_ONLY.match(text[s:e]) and text[s:e].strip()]
+    if not found:
+        return {"item": "contingent_unquantified_matter", "value_text": "no", "page": first, "quote": None,
+                "check_note": f"needs review: code found an amount in every matter of note {num} (pages {first} to {last})"}
+    s, _ = found[0]
+    page, off = _page_at(spans, s)
+    quote = first_sentence(pages[page - 1], off)
+    note_text = (f"needs review: code found {len(found)} matter(s) with no amount in note {num} (pages {first} to "
+                 f"{last}); first one quoted")
+    if quote is None:
+        note_text += "; its first sentence does not end on this page, quote not stored"
+    elif has_gap_number(quote):
+        quote, note_text = None, note_text + "; its first sentence has a number with a gap inside it, quote not stored"
+    return {"item": "contingent_unquantified_matter", "value_text": "yes", "page": page, "quote": quote,
+            "check_note": note_text}
+
+
+def other_matter_by_code(pages: list[str]) -> dict:
+    """auditor_other_matter: "yes" when the consolidated auditor's report has an "Other Matter" heading (a line of
+    its own); quote = the first sentence after it. "no" when the report is found without one; "not found" when the
+    report is not found."""
+    rng = audit_report_pages(pages)
+    if not rng:
+        return {"item": "auditor_other_matter", "value_text": None, "page": None, "quote": None,
+                "check_note": f"{NOT_FOUND}: consolidated auditor's report not found"}
+    for n in rng:
+        m = _OTHER_MATTER.search(pages[n - 1])
+        if m:
+            quote = first_sentence(pages[n - 1], m.end())
+            note_text = f"needs review: code found an 'Other Matter' heading on page {n}"
+            if quote is None:
+                note_text += "; its first sentence does not end on this page, quote not stored"
+            elif has_gap_number(quote):
+                quote, note_text = None, note_text + "; its first sentence has a number with a gap inside it, quote not stored"
+            return {"item": "auditor_other_matter", "value_text": "yes", "page": n, "quote": quote,
+                    "check_note": note_text}
+    return {"item": "auditor_other_matter", "value_text": "no", "page": rng[0], "quote": None,
+            "check_note": f"needs review: code found no 'Other Matter' heading on the consolidated auditor's report "
+                          f"pages {rng[0]} to {rng[-1]}"}
+
+
+def code_items(pages: list[str]) -> list[dict]:
+    return [unquantified_by_code(pages), other_matter_by_code(pages)]
+
+
+def extract_by_code(pdf_path: str | Path, symbol: str, instrument_id: str, fiscal_year_end: date,
+                    filed_on: date | None, pages: list[str] | None = None) -> "Extraction":
+    """The by-code items only: no LLM call, nothing sent anywhere."""
+    pdf_path = Path(pdf_path)
+    pages = pages if pages is not None else pdf_pages(pdf_path)
+    return Extraction(symbol, instrument_id, pdf_path.name, hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+                      if pdf_path.exists() else "", fiscal_year_end, filed_on, CODE_EXTRACTOR, code_rows=code_items(pages))
+
+
+CODE_EXTRACTOR = "code: forensic text search"
+
+TEXT_SYSTEM = ("You copy facts from annual report pages with exact quotes. You give no opinion, no summary and no "
+               "maths. Answer with JSON only.")
+
+
+def build_text_prompt(company: str, year: date, items: list[str], pages: dict[int, str]) -> str:
+    wanted = []
+    for n in items:
+        it = ITEM_BY_NAME[n]
+        if it.kind == "category":
+            wanted.append(f'- "{n}": {it.label}. "value_text" must be one of: {", ".join(it.allowed)}.')
+        else:
+            wanted.append(f'- "{n}": {it.label}. "value_text": the name exactly as printed.')
+    body = "\n\n".join(f"=== PAGE {n} ===\n{t}" for n, t in sorted(pages.items()))
+    return f"""Company: {company}. Pages of the Independent Auditor's Report on the CONSOLIDATED financial statements are
+below, each starting with "=== PAGE n ===".
+
+For the fiscal year ending {year}, find:
+{chr(10).join(wanted)}
+
+Rules:
+- "quote": one continuous piece of text copied exactly from that page that shows the answer: for auditor_opinion the
+  opinion sentence or the heading of the basis for a modified opinion; for emphasis_of_matter "yes" its heading or
+  first sentence; for auditor_firm the signature block with the firm's name and "Chartered Accountants".
+- "page": the page number from the "=== PAGE n ===" line.
+- If an item is not on these pages, put it in "not_found". Do not guess.
+
+Answer with this JSON only:
+{{"facts": [{{"item": "...", "fiscal_year_end": "YYYY-MM-DD", "value_text": "...", "page": 0, "quote": "..."}}], "not_found": ["..."]}}
+
+{body}"""
+
+
+# what a quote must show for each category (code check against the LLM's answer)
+_OPINION_SHOWS = {
+    "qualified": re.compile(r"qualified\s+opinion", re.I),
+    "adverse": re.compile(r"adverse\s+opinion", re.I),
+    "disclaimer": re.compile(r"disclaimer\s+of\s+opinion|do\s+not\s+express\s+an\s+opinion", re.I),
+    "unmodified": re.compile(r"true\s+and\s+fair\s+view", re.I),
+}
+_MODIFIED_WORDS = re.compile(r"qualified\s+opinion|adverse\s+opinion|disclaimer\s+of\s+opinion|except\s+for", re.I)
+
+
+def check_text_fact(fact: dict, pages_sent: dict[int, str], years: list[date], known=ITEM_BY_NAME) -> tuple[dict, str | None]:
+    """A category or name fact -> (clean fields, failure reason or None). Never raises on bad LLM output."""
+    item = fact.get("item")
+    out = {"item": item, "value": None, "unit": None, "page": None, "quote": fact.get("quote") or None,
+           "fiscal_year_end": None, "value_text": None}
+    it = known.get(item)
+    if it is None or it.kind == "number":
+        return out, f"unknown item {item!r}"
+    try:
+        fy = date.fromisoformat(str(fact.get("fiscal_year_end")))
+    except ValueError:
+        return out, f"fiscal year end {fact.get('fiscal_year_end')!r} is not a date"
+    out["fiscal_year_end"] = fy
+    if fy not in years:
+        return out, f"fiscal year end {fy} was not asked for"
+    try:
+        page = int(fact.get("page"))
+    except (TypeError, ValueError):
+        return out, f"page {fact.get('page')!r} is not a number"
+    out["page"] = page
+    if page not in pages_sent:
+        return out, f"page {page} was not one of the pages sent ({', '.join(map(str, sorted(pages_sent)))})"
+    raw = str(fact.get("value_text") or "").strip()
+    quote = out["quote"]
+    if not raw:
+        return out, "no value_text"
+    if not quote:
+        return out, "no quote"
+    if _squash(quote) not in _squash(pages_sent[page]):
+        return out, f"quote is not on page {page} word for word"
+    if it.kind == "category":
+        v = raw.lower()
+        out["value_text"] = v
+        if v not in it.allowed:
+            return out, f"value_text {raw!r} is not one of {', '.join(it.allowed)}"
+        if item == "auditor_opinion":
+            if not _OPINION_SHOWS[v].search(quote):
+                return out, f"quote does not show a {v} opinion"
+            if v == "unmodified" and _MODIFIED_WORDS.search(quote):
+                return out, "quote names a modified opinion but the answer is unmodified"
+        if item == "emphasis_of_matter":
+            if v == "no":
+                return out, "'no' is decided by code (no Emphasis of Matter on the report pages), not by the LLM"
+            if not (_EOM.search(quote) or re.search(r"we\s+draw\s+attention", quote, re.I)):
+                return out, "quote does not show an Emphasis of Matter"
+        return out, None
+    out["value_text"] = re.sub(r"\s+", " ", raw)
+    if _squash(raw).lower() not in _squash(quote).lower():
+        return out, "the name is not inside the quote"
+    if not re.search(r"chartered\s+accountants", quote, re.I):
+        return out, "quote is not a signature block (no 'Chartered Accountants')"
+    return out, None
 
 
 def _squash(s: str) -> str:
@@ -360,6 +681,7 @@ class Extraction:
     calls: list[dict] = field(default_factory=list)  # {"items", "pages": {n: text}, "response"}
     not_searched: list[str] = field(default_factory=list)  # items with no candidate page
     absent: list[dict] = field(default_factory=list)  # find_absence() for each not_searched item
+    code_rows: list[dict] = field(default_factory=list)  # findings by code (emphasis of matter "no"), held for review
 
 
 def extract(llm, pdf_path: str | Path, symbol: str, instrument_id: str, fiscal_year_end: date,
@@ -379,6 +701,53 @@ def extract(llm, pdf_path: str | Path, symbol: str, instrument_id: str, fiscal_y
     return ex
 
 
+FORENSIC_MAX_OUTPUT_TOKENS = 2_500
+FORENSIC_GROUPS = (("contingent_liabilities_total",),
+                   ("related_party_loans_outstanding", "related_party_purchases", "related_party_sales"),
+                   ("borrowing_costs_capitalised",))
+
+
+def plan_forensic(pages: list[str]) -> tuple[list[PlannedCall], list[str], list[int]]:
+    """(number calls, number items with no candidate page, auditor pages to send). Code only, no LLM."""
+    calls, missing = [], []
+    for group in FORENSIC_GROUPS:  # one group per note, so each item gets up to 3 pages of its own note
+        c, m = plan_calls(pages, tuple(ITEM_BY_NAME[n] for n in group))
+        calls += c
+        missing += m
+    return calls, missing, auditor_call_pages(pages)
+
+
+def extract_forensic(llm, pdf_path: str | Path, symbol: str, instrument_id: str, fiscal_year_end: date,
+                     filed_on: date | None, pages: list[str] | None = None) -> Extraction:
+    """Forensic note items: number calls on keyword pages, one call on the consolidated auditor's report pages."""
+    pdf_path = Path(pdf_path)
+    pages = pages if pages is not None else pdf_pages(pdf_path)
+    years = [fiscal_year_end, fiscal_year_end.replace(year=fiscal_year_end.year - 1)]
+    planned, missing, audit = plan_forensic(pages)
+    eom = emphasis_by_code(pages)
+    text_items = [i.name for i in FORENSIC_TEXT if not (eom and i.name == "emphasis_of_matter")]
+    if not audit:
+        missing += [i.name for i in FORENSIC_TEXT]
+        text_items = []
+    ex = Extraction(symbol, instrument_id, pdf_path.name, hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+                    if pdf_path.exists() else "", fiscal_year_end, filed_on, llm.model_for(TASK), not_searched=missing,
+                    absent=[find_absence(pages, ITEM_BY_NAME[n]) if ITEM_BY_NAME[n].patterns else
+                            {"item": n, "page": None, "quote": None, "mentions": []} for n in missing],
+                    code_rows=[eom] if eom else [])
+    for pc in planned:
+        sent = {n: pages[n - 1] for n in pc.pages}
+        text = llm.complete(task=TASK, system=SYSTEM, prompt=build_prompt(symbol, years, pc.items, sent),
+                            max_tokens=FORENSIC_MAX_OUTPUT_TOKENS)
+        ex.calls.append({"items": pc.items, "pages": {str(k): v for k, v in sent.items()}, "response": text})
+    if text_items:
+        sent = {n: pages[n - 1] for n in audit}
+        text = llm.complete(task=TASK, system=TEXT_SYSTEM, prompt=build_text_prompt(symbol, years[0], text_items, sent),
+                            max_tokens=FORENSIC_MAX_OUTPUT_TOKENS)
+        ex.calls.append({"items": text_items, "pages": {str(k): v for k, v in sent.items()}, "response": text,
+                         "kind": "text"})
+    return ex
+
+
 def fact_rows(ex: Extraction) -> list[dict]:
     """Check every fact the LLM gave. One row per item and year; failures kept with verified = false."""
     years = [ex.fiscal_year_end, ex.fiscal_year_end.replace(year=ex.fiscal_year_end.year - 1)]
@@ -392,10 +761,13 @@ def fact_rows(ex: Extraction) -> list[dict]:
         except (ValueError, json.JSONDecodeError) as e:
             facts = [{"item": n, "fiscal_year_end": str(years[0]), "_error": f"answer was not valid JSON ({e})"}
                      for n in call["items"]]
+        text = call.get("kind") == "text"
+        checker, asked = (check_text_fact, years[:1]) if text else (check_fact, years)  # auditor items: own year only
         for f in facts:
-            clean, why = check_fact(f, sent, years) if "_error" not in f else (
+            clean, why = checker(f, sent, asked) if "_error" not in f else (
                 {"item": f["item"], "value": None, "unit": None, "page": None, "quote": None,
                  "fiscal_year_end": years[0]}, f["_error"])
+            clean.setdefault("value_text", None)
             if clean["item"] not in ITEM_BY_NAME or clean["fiscal_year_end"] not in years:
                 unplaced += 1  # cannot be stored under the contract (unknown item or year); counted only
                 continue
@@ -406,14 +778,18 @@ def fact_rows(ex: Extraction) -> list[dict]:
             old = rows.get(key)
             if old is None or (row["verified"] and not old["verified"]):
                 rows[key] = row
-            elif row["verified"] and old["verified"] and row["value"] != old["value"]:
+            elif row["verified"] and old["verified"] and (row["value"], row["value_text"]) != (old["value"],
+                                                                                         old["value_text"]):
                 for r in (old, row):
                     r["verified"], r["check_note"] = False, "two different values were given for this item and year"
     lease_rate_check(rows, years)
     lease_sum_check(rows, years)
     base = {"instrument_id": ex.instrument_id, "extractor": ex.extractor, "published_at": published,
             "source_ref": f"{ex.pdf_file} sha256:{ex.pdf_sha256[:12]}", "fiscal_year_end": years[0], "value": None,
-            "unit": None, "verified": False}
+            "unit": None, "verified": False, "value_text": None}
+    for c in ex.code_rows:  # a code finding: kept for the owner to confirm, never verified by itself
+        rows.setdefault((c["item"], years[0]), {**base, "item": c["item"], "page": c["page"], "quote": c["quote"],
+                                                "value_text": c["value_text"], "check_note": c["check_note"]})
     for a in ex.absent:  # no candidate page: never asked, never zero
         rows.setdefault((a["item"], years[0]), {**base, "item": a["item"], "page": a.get("page"), "quote": a.get("quote"),
                                                 "check_note": absence_note(a)})

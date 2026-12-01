@@ -48,6 +48,8 @@ def test_every_key_number_equals_its_stored_feature(tmp_path, coc):
     p, store = page_for(tmp_path)
     checked = 0
     for r in p.rows:
+        if not r.features:  # a text row copied from analyst text (governance block), checked in test_forensic_notes
+            continue
         vals = values(store, r.features)
         if r.value.startswith(NA):
             assert None in vals, r.label

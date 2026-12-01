@@ -37,6 +37,9 @@ class Dataset:
     key: tuple[str, ...]
     partition_by: str | None = None  # a date column; files are split by its year
     enums: tuple[tuple[str, frozenset[str]], ...] = ()
+    # nullable columns added in a later version: an adapter row without one gets it empty (None), so old
+    # adapters and stored raw payloads parse unchanged. Every other column must be given.
+    added_nullable: tuple[str, ...] = ()
 
     @property
     def schema(self) -> pa.Schema:
@@ -206,6 +209,12 @@ REPORT_FACT_ITEMS = frozenset({
     "lease_liabilities_total",  # year-end total from the lease note; used by the lease sum check
     "rd_expense_standalone", "rd_and_innovation_total",  # entered by the owner (report_facts add), quote checked by code
     "gold_on_loan",  # owner entry; fiscal_year_end holds the balance sheet date (may be a half-year end)
+    # forensic notes (v2): numbers in value; auditor_opinion and emphasis_of_matter are categories and auditor_firm a
+    # name, in value_text (value empty)
+    "contingent_liabilities_total", "related_party_loans_outstanding", "related_party_purchases", "related_party_sales",
+    "borrowing_costs_capitalised", "auditor_opinion", "emphasis_of_matter", "auditor_firm",
+    # found by code search, no LLM (yes|no in value_text, quote = first sentence of the matter or section)
+    "contingent_unquantified_matter", "auditor_other_matter",
 })
 
 # Clean-up items read from annual reports by the LLM, each with the exact quote and page it came from.
@@ -213,7 +222,7 @@ REPORT_FACT_ITEMS = frozenset({
 # (given by the owner, never guessed). value is absolute INR, converted by code from the stated unit.
 REPORT_FACTS = Dataset(
     name="report_facts",
-    version=1,
+    version=2,  # v2 (1 Dec 2026): value_text added for category and name items; v1 rows rebuilt from raw
     fields=(
         _f("instrument_id", pa.string()),
         _f("fiscal_year_end", pa.date32()),
@@ -225,10 +234,12 @@ REPORT_FACTS = Dataset(
         _f("extractor", pa.string()),  # model id
         _f("verified", pa.bool_()),
         _f("check_note", pa.string(), required=False),  # why a row failed the checks
+        _f("value_text", pa.string(), required=False),  # v2: a category or a name as printed (value then empty)
     ),
     key=("instrument_id", "fiscal_year_end", "item", "published_at"),
     partition_by="fiscal_year_end",
     enums=(("item", REPORT_FACT_ITEMS),),
+    added_nullable=("value_text",),
 )
 
 CALL_SOURCE_KINDS = frozenset({"analyst", "desk", "verdict"})

@@ -7,6 +7,7 @@ from smt.analysts.base import Analyst
 from smt.analysts.dummy import make_dummy
 from smt.analysts.earnings_quality import earnings_quality
 from smt.analysts.equity_research import financial_trend
+from smt.analysts.forensic_notes import forensic_notes
 from smt.analysts.market_activity import liquidity, market_beta, momentum, price_structure
 from smt.analysts.portfolio import holding_context, overlap, position_size, thesis_tracker
 from smt.analysts.reverse_valuation import reverse_valuation
@@ -14,7 +15,8 @@ from smt.analysts.valuation import capital_returns, earnings_power, relative_val
 from smt.schema import AnalystKind
 
 DESKS: dict[str, list[Analyst]] = {
-    "equity_research": [financial_trend, earnings_power, earnings_quality, capital_returns, relative_valuation,
+    "equity_research": [financial_trend, earnings_power, earnings_quality, forensic_notes,
+                        capital_returns, relative_valuation,
                         reverse_valuation],
     "market_activity": [price_structure, momentum, liquidity, market_beta],
     "market_news": [make_dummy("event_clusterer", "market_news", AnalystKind.BOTH)],

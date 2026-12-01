@@ -1,0 +1,13 @@
+{
+  "name": "forensic_limits",
+  "version": "2026-12-01",
+  "label": "starting values, judgement not measured",
+  "limits": {
+    "contingent_share": 0.20,
+    "rp_loans_share": 0.05,
+    "rp_purchases_share": 0.10,
+    "rp_sales_share": 0.10,
+    "borrowing_costs_capitalised_share": 0.25
+  },
+  "note": "Limits for the forensic_notes analyst's 'Check:' lines (a ratio strictly above its limit gives a Check). Contingent liabilities / net worth and related-party loans / net worth; related-party purchases / total expenses; related-party sales / revenue; borrowing costs capitalised / finance costs. Judgement, not measured from outcomes; the owner may change them (new version, old kept in history/)."
+}

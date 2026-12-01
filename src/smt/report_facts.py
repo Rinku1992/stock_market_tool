@@ -2,6 +2,10 @@
 
     SMT_LLM_DRY_RUN=1 python -m smt.report_facts TCS data/annual_reports/TCS_FY26.pdf --fy-end 2026-03-31
     python -m smt.report_facts TCS data/annual_reports/TCS_FY26.pdf --fy-end 2026-03-31 --filed-on YYYY-MM-DD
+    SMT_LLM_DRY_RUN=1 python -m smt.report_facts TCS data/annual_reports/TCS_FY26.pdf --fy-end 2026-03-31 --set forensic
+    python -m smt.report_facts code TCS data/annual_reports/TCS_FY26.pdf --fy-end 2026-03-31 --filed-on YYYY-MM-DD
+
+`code` stores the items found by code search alone (contingent_unquantified_matter, auditor_other_matter): no LLM.
 
 --filed-on is the date the annual report was filed (it becomes published_at). It is needed to store
 anything and is never guessed. A dry run makes no LLM call and stores nothing.
@@ -26,7 +30,9 @@ from smt.data.adapter import ingest
 from smt.data.lake import Lake
 from smt.data.members import symbol_to_isin
 from smt.llm import ClaudeClient
-from smt.sources.annual_report import NOT_FOUND, ReportFactsRecord, extract, fact_rows, pdf_pages
+from smt.sources.annual_report import (FORENSIC_ITEMS, ITEM_BY_NAME, NOT_FOUND, ReportFactsRecord, candidate_pages,
+                                       emphasis_by_code, extract, extract_by_code, extract_forensic, fact_rows, pdf_pages,
+                                       plan_forensic)
 from smt.sources.owner_review import OwnerConfirmation, OwnerCorrection, OwnerEntry, find_row
 from smt.store import FeatureStore
 
@@ -58,7 +64,8 @@ def confirm(argv: list[str]) -> None:
     adapter = OwnerConfirmation(row, args.note)
     ingest(adapter, lake)
     new = adapter.parse(adapter.fetch())[0]
-    print(f"Confirmed {symbol.upper()} {item} {fy}: Rs {new['value'] / 1e7:,.2f} crore, page {new['page']}. "
+    shown = f"Rs {new['value'] / 1e7:,.2f} crore" if new["value"] is not None else repr(new["value_text"])
+    print(f"Confirmed {symbol.upper()} {item} {fy}: {shown}, page {new['page']}. "
           f"New row appended (verified True; was: {row['check_note'] or '-'}).")
 
 
@@ -111,6 +118,47 @@ def add(argv: list[str]) -> None:
           f"verified True; check note: {new['check_note']}\n    quote: {new['quote']!r}")
 
 
+def by_code(argv: list[str]) -> None:
+    p = argparse.ArgumentParser(prog="smt.report_facts code")
+    p.add_argument("symbol"); p.add_argument("pdf")
+    p.add_argument("--fy-end", type=date.fromisoformat, required=True)
+    p.add_argument("--filed-on", type=date.fromisoformat, required=True, help="date the annual report was filed")
+    p.add_argument("--isin")
+    args = p.parse_args(argv)
+    lake = _lake()
+    ex = extract_by_code(args.pdf, args.symbol.upper(), _isin(lake, args.symbol, args.isin, p), args.fy_end,
+                         args.filed_on)
+    ingest(ReportFactsRecord(ex), lake)
+    print(f"{args.symbol.upper()}: items found by code search (no LLM call), stored in report_facts:")
+    print_rows(fact_rows(ex))
+
+
+def print_rows(rows: list[dict]) -> None:
+    for r in sorted(rows, key=lambda r: (r["item"], r["fiscal_year_end"])):
+        v = (f"Rs {r['value'] / 1e7:,.2f} crore" if r["value"] is not None else
+             repr(r["value_text"]) if r.get("value_text") is not None else "-")
+        print(f"- {r['item']} FY ending {r['fiscal_year_end']}: value {v}; page {r['page']}; verified {r['verified']}; "
+              f"check note: {r['check_note'] or '-'}\n    quote: {r['quote']!r}")
+
+
+def print_forensic_plan(symbol: str, pages: list[str]) -> None:
+    """Pages chosen per item, before any LLM call (code only)."""
+    calls, missing, audit = plan_forensic(pages)
+    print(f"{symbol}: pages chosen per item (PDF page numbers, code only, before any LLM call)")
+    for it in FORENSIC_ITEMS:
+        if it.kind == "number":
+            sent = [pg for c in calls if it.name in c.items for pg in c.pages]
+            cands = sorted(candidate_pages(pages, it))
+            print(f"  {it.name}: sent {sent or 'none'}; keyword candidates {cands or 'none'}")
+        elif it.by_code:
+            print(f"  {it.name}: found by code search (no LLM); stored with 'python -m smt.report_facts code'")
+        elif it.name == "emphasis_of_matter" and emphasis_by_code(pages):
+            print(f"  {it.name}: decided by code ('no' held for your review; report pages {audit[0]} onward searched)")
+        else:
+            print(f"  {it.name}: sent {audit or 'none'} (consolidated auditor's report: first page and signature page)")
+    print(f"  calls: {len(calls)} for numbers" + (" + 1 for the auditor items" if audit else ""))
+
+
 def main(argv: list[str] | None = None) -> None:
     from dotenv import load_dotenv
 
@@ -122,12 +170,17 @@ def main(argv: list[str] | None = None) -> None:
         return correct(argv[1:])
     if argv and argv[0] == "add":
         return add(argv[1:])
+    if argv and argv[0] == "code":
+        return by_code(argv[1:])
     p = argparse.ArgumentParser(prog="smt.report_facts")
     p.add_argument("symbol")
     p.add_argument("pdf")
     p.add_argument("--fy-end", type=date.fromisoformat, required=True, help="fiscal year end of the report, e.g. 2026-03-31")
     p.add_argument("--filed-on", type=date.fromisoformat, help="date the annual report was filed (needed to store)")
     p.add_argument("--isin")
+    p.add_argument("--set", choices=["cleanup", "forensic"], default="cleanup",
+                   help="cleanup: leases, R&D, ESOP (default); forensic: contingent liabilities, related parties, "
+                        "borrowing costs capitalised, auditor opinion, emphasis of matter, auditor firm")
     args = p.parse_args(argv)
     lake = _lake()
     isin = _isin(lake, args.symbol, args.isin, p)
@@ -135,7 +188,12 @@ def main(argv: list[str] | None = None) -> None:
     llm = ClaudeClient(store)
     if not llm.dry_run and args.filed_on is None:
         p.error("--filed-on (the date the annual report was filed) is needed to store facts. It is never guessed.")
-    ex = extract(llm, args.pdf, args.symbol.upper(), isin, args.fy_end, args.filed_on)
+    if args.set == "forensic":
+        pages = pdf_pages(args.pdf)
+        print_forensic_plan(args.symbol.upper(), pages)
+        ex = extract_forensic(llm, args.pdf, args.symbol.upper(), isin, args.fy_end, args.filed_on, pages=pages)
+    else:
+        ex = extract(llm, args.pdf, args.symbol.upper(), isin, args.fy_end, args.filed_on)
     n = len(ex.calls)
     print(f"\n{args.symbol.upper()}: {n} LLM call(s) planned; items with no candidate page: {', '.join(ex.not_searched) or 'none'}")
     for c in ex.calls:
@@ -156,10 +214,7 @@ def main(argv: list[str] | None = None) -> None:
         groups[key].append(r)
     for title, rows in groups.items():
         print(f"\n{title}: {len(rows)}")
-        for r in rows:
-            v = f"Rs {r['value'] / 1e7:,.2f} crore" if r["value"] is not None else "-"
-            print(f"- {r['item']} FY ending {r['fiscal_year_end']}: value {v}; page {r['page']}; verified {r['verified']}; "
-                  f"check note: {r['check_note'] or '-'}\n    quote: {r['quote']!r}")
+        print_rows(rows)
 
 
 if __name__ == "__main__":
