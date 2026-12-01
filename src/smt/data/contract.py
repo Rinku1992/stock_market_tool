@@ -209,6 +209,12 @@ REPORT_FACT_ITEMS = frozenset({
     "lease_liabilities_total",  # year-end total from the lease note; used by the lease sum check
     "rd_expense_standalone", "rd_and_innovation_total",  # entered by the owner (report_facts add), quote checked by code
     "gold_on_loan",  # owner entry; fiscal_year_end holds the balance sheet date (may be a half-year end)
+    # forensic notes (v2): numbers in value; auditor_opinion and emphasis_of_matter are categories and auditor_firm a
+    # name, in value_text (value empty)
+    "contingent_liabilities_total", "related_party_loans_outstanding", "related_party_purchases", "related_party_sales",
+    "borrowing_costs_capitalised", "auditor_opinion", "emphasis_of_matter", "auditor_firm",
+    # found by code search, no LLM (yes|no in value_text, quote = first sentence of the matter or section)
+    "contingent_unquantified_matter", "auditor_other_matter",
 })
 
 # Clean-up items read from annual reports by the LLM, each with the exact quote and page it came from.

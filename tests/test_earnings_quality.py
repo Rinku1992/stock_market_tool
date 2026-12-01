@@ -40,7 +40,8 @@ def test_ratios_by_hand(tmp_path):
     assert "inventory days 18 (on revenue, not cost of goods)" in f and "average of opening and closing balances" in f
     assert "Against a year earlier: one year only." in f  # Sep 2023 balance sheet and earlier revenue not loaded
     assert "Check:" not in f and all(v.direction.value == "neutral" for v in r.views)
-    assert "Not done: capitalised costs, depreciation changes, related-party deals, auditor remarks" in f
+    assert "Not done: depreciation changes, revenue recognition and capitalised costs other than borrowing costs" in f
+    assert "related-party deals" not in f and "see forensic_notes" in f
     assert "accruals" not in f.lower() and "cash conversion" not in f.lower()
 
 

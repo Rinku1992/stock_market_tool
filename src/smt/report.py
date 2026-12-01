@@ -31,7 +31,8 @@ REPORTS_DIR = Path(__file__).resolve().parents[2] / "reports"
 NA = "not available"
 BANNED = re.compile(r"\bbuy\b|\bsell\b|\btarget|\bfair value\b|\brecommend", re.I)
 FOOTER = "Facts and views from code. Not investment advice. Weights version {}."
-GROUPS = ["Clean numbers", "Cash", "Returns", "Price", "What the price assumes", "Value range"]
+GROUPS = ["Clean numbers", "Cash", "Returns", "Price", "What the price assumes", "Value range",
+          "Governance and forensic"]
 INTRO = {"Value range": WHATIF_HEAD}
 # sentences of the reverse valuation text copied under the value range block (text only, no maths)
 VR_NOTES = ("Value per share if", "Value per share =", "Each cell:", "The engine does not pick", "Stale price:",
@@ -42,6 +43,7 @@ VR_NOTES = ("Value per share if", "Value per share =", "Each cell:", "The engine
 CHECK_PARTS = [("Review veto", "veto"), ("Re-checker and evidence auditor (fails first)", "results"),
                ("Checks written by analysts", "analysts"), ("Stale or missing data", "flags")]
 NO_SOURCE = "no valid source"
+CHECK_LINE = re.compile(r"Check: (?:“[^”]*”|[^“])*?\.(?= [A-Z]|$)")  # to the end of the sentence; a “quote” is kept whole
 NA_LI = "<li class='na'>"
 _DATE = r"(\d{4}-\d{2}-\d{2})"
 
@@ -258,6 +260,36 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
             add("Value range", "Margin of safety against the bear case", "val_margin_vs_bear", "spct",
                 "1 - price / bear value", "margin of safety")
 
+    # 7. governance and forensic (annual report notes; verified rows only)
+    fn = text.get("forensic_notes", "")
+    fn_fy = _find(fn, r"Annual report notes for (FY\d\d)")
+    fn_basis = f"{fn_fy}, annual report" if fn_fy else ""
+    G = "Governance and forensic"
+    add(G, "Contingent liabilities / net worth" + (" (no check for lenders)" if lender else ""), "fn_contingent_share",
+        "pct", fn_basis, "contingent liabilities")
+    add(G, "Related-party loans outstanding / net worth", "fn_rp_loans_share", "pct", fn_basis, "related party loans")
+    add(G, "Related-party purchases / total expenses", "fn_rp_purchases_share", "pct", fn_basis, "related party purchases")
+    add(G, "Related-party sales / revenue", "fn_rp_sales_share", "pct", fn_basis, "related party sales")
+    add(G, "Borrowing costs capitalised / finance costs", "fn_borrowing_costs_capitalised_share", "pct", fn_basis,
+        "borrowing costs capitalised")
+    for label, pattern, keyword in (
+            ("Auditor's opinion (consolidated)", r"Auditor's opinion on the consolidated statements: (\w+) \(page (\d+)\)",
+             "auditor opinion"),
+            ("Emphasis of matter", r"Emphasis of matter: (yes|no)\b(?: \(page (\d+)\))?", "emphasis of matter"),
+            ("Auditor's Other Matter paragraph", r"Auditor's Other Matter paragraph: (yes|no)\b(?: \(page (\d+)\))?",
+             "auditor other matter"),
+            ("Contingent matter with no amount", r"Contingent matter with no amount: (yes|no)\b(?: \(page (\d+)\))?",
+             "contingent unquantified matter"),
+            ("Audit firm", r"Audit firm: (.+?) \(page (\d+)\)", "auditor firm")):
+        m = re.search(pattern, fn)
+        if m is None:
+            rows.append(Row(G, label, missing(keyword), "", ()))
+            continue
+        page = f"page {m.group(2)}" if m.group(2) else ""
+        quoted = m.group(1) == "yes"
+        rows.append(Row(G, label, m.group(1), ", ".join(x for x in (fn_basis, page, "quote under Checks" if quoted else "")
+                                                         if x), ()))
+
     notes = {}
     rd_line = next((s for s in re.split(r"(?<=\.) (?=[A-Z])", cr) if "R&D" in s and "not material" in s), None)
     if rd_line:
@@ -317,7 +349,7 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
     if rvw is not None:
         checks["results"] = [f"{c.status.upper()}: {c.text}" for c in rvw.lines()]
     for r in state.get("reports", []):
-        for m in re.finditer(r"Check: .*?\.(?= [A-Z]|$)", r.finding):  # to the end of the sentence
+        for m in CHECK_LINE.finditer(r.finding):
             checks["analysts"].append(f"{r.analyst_id}: {m.group(0)}")
     flag = re.compile(r"stale|more than \d+ days|not loaded|not filed|missing|not found|no price", re.I)
     for g in dict.fromkeys(g for r in state.get("reports", []) for g in r.could_not_check):

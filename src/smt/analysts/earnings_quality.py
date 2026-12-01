@@ -29,8 +29,9 @@ from smt.schema import AnalystReport
 
 AID = "earnings_quality"
 SETTINGS = Path(__file__).resolve().parents[1] / "assumptions" / "earnings_quality.json"
-NOT_DONE = ("Not done: capitalised costs, depreciation changes, related-party deals, auditor remarks and revenue "
-            "recognition; these need the annual report notes (later).")
+NOT_DONE = ("Not done: depreciation changes, revenue recognition and capitalised costs other than borrowing costs; "
+            "these need more annual report notes (later). Related parties, auditor remarks, contingent liabilities and "
+            "borrowing costs capitalised: see forensic_notes.")
 GOLD_RULE = "not computed: trade payables hold gold on loan in some filings"
 
 
@@ -124,8 +125,8 @@ def earnings_quality(ctx: AnalystContext) -> AnalystReport:
         parts.append("Real estate: revenue is lumpy (booked on handover), so these ratios swing from year to year.")
     parts += checks
     parts.append(NOT_DONE)
-    gaps.append("forensic items not done: capitalised costs, depreciation changes, related-party deals, auditor remarks, "
-                "revenue recognition (need the annual report notes)")
+    gaps.append("forensic items not done: depreciation changes, revenue recognition, capitalised costs other than "
+                "borrowing costs (need more annual report notes)")
     return _report(ctx, AID, " ".join(parts), b, gaps, feats)
 
 

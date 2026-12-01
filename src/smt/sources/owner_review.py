@@ -35,7 +35,7 @@ def current_facts(lake: Lake, instrument_id: str | None = None, as_of: datetime 
     if as_of:
         where.append("published_at <= ?"); params.append(as_of)
     cols = ["instrument_id", "fiscal_year_end", "item", "value", "unit", "page", "quote", "extractor", "verified",
-            "check_note", "source", "raw_sha256", "epoch(published_at)"]
+            "check_note", "source", "raw_sha256", "value_text", "epoch(published_at)"]
     sql = (f"SELECT {', '.join(cols)} FROM (SELECT *, row_number() OVER (PARTITION BY instrument_id, fiscal_year_end, item "
            f"ORDER BY published_at DESC, ingested_at DESC) AS rn FROM {lake.read_sql('report_facts')} "
            f"WHERE {' AND '.join(where)}) WHERE rn = 1 ORDER BY instrument_id, item, fiscal_year_end")
@@ -62,7 +62,7 @@ class OwnerConfirmation:
     raw_ext = "json"
 
     def __init__(self, row: dict, note: str, confirmed_at: datetime | None = None) -> None:
-        if row.get("value") is None:
+        if row.get("value") is None and row.get("value_text") is None:
             raise ValueError("this row has no value (not found or failed a check); there is nothing to confirm")
         if not note.strip():
             raise ValueError("a note saying why is needed to confirm a row")
@@ -77,7 +77,10 @@ class OwnerConfirmation:
     def fetch(self) -> bytes:
         keep = ("instrument_id", "fiscal_year_end", "item", "value", "unit", "page", "quote", "extractor",
                 "check_note", "raw_sha256")
-        return json.dumps({"row": {k: self.row.get(k) for k in keep}, "note": self.note,
+        row = {k: self.row.get(k) for k in keep}
+        if self.row.get("value_text") is not None:  # only text rows carry it, so older payloads stay byte for byte
+            row["value_text"] = self.row["value_text"]
+        return json.dumps({"row": row, "note": self.note,
                            "confirmed_at": self.confirmed_at.isoformat()}, default=str, sort_keys=True).encode()
 
     def parse(self, payload: bytes) -> list[dict]:
@@ -86,6 +89,7 @@ class OwnerConfirmation:
         return [{"instrument_id": r["instrument_id"], "fiscal_year_end": date.fromisoformat(r["fiscal_year_end"]),
                  "item": r["item"], "value": r["value"], "unit": r["unit"], "page": r["page"], "quote": r["quote"],
                  "extractor": r["extractor"], "verified": True, "check_note": CONFIRM_PREFIX + d["note"],
+                 "value_text": r.get("value_text"),
                  "published_at": datetime.fromisoformat(d["confirmed_at"]),
                  "source_ref": f"confirms raw {(r.get('raw_sha256') or '')[:12]} (was: {r.get('check_note') or '-'})"}]
 

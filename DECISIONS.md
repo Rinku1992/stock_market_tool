@@ -856,3 +856,67 @@ Newest at the bottom. One entry per choice, with the reason.
      leases Rs 830,071 crore, leases Rs 11,283 crore; TITAN ROIC including leases and gold on loan 15.6%, EV Rs 468,127
      crore, leases Rs 3,173 crore, gold on loan Rs 12,278 crore).
 - **Backup and v1 folder:** kept until the owner says otherwise.
+
+## Forensic notes extraction: filed-on dates and the real run (1 Dec 2026)
+
+- **Filed-on date rule (owner):** use the date on the owner-entered rows for the same report; stop if none or if the
+  dates disagree. Check before the run (dates stored in UTC; a filing day is stored as 18:30 UTC, the end of that
+  day in India): TCS_FY26 LLM rows and owner entries both 2026-05-15; TITAN_FY26 LLM rows and owner entries both
+  2026-07-03. The 2026-11-15 and 2026-11-20 dates are on owner confirmation rows (published_at = time of confirmation,
+  by design), not on LLM rows. So no mismatch was found; the suspected item "published date on LLM-extracted rows
+  may be the extraction day" was checked and is not borne out for these two reports. No existing row was changed.
+- **Run:** cap 40,000 tokens per report (SMT_LLM_MAX_TOKENS_PER_RUN). Dry run estimate 38,501 (16,693 TCS + 21,808
+  TITAN). Used 24,544 (TCS 11,351 in 3 calls; TITAN 13,193 in 4 calls); no cache hits. LLM returned 10 facts, all
+  passed the code checks (0 failed). Failed rows would be stored as not verified (pipeline rule, owner's choice).
+
+## Forensic notes: evidence checks, two items found by code, the forensic_notes analyst (1 Dec 2026)
+
+- **Items (report_facts, consolidated, from the annual report):** numbers `contingent_liabilities_total`,
+  `related_party_loans_outstanding`, `related_party_purchases`, `related_party_sales`, `borrowing_costs_capitalised`
+  (LLM copies a printed total with its quote; code checks the number is in the quote and the quote on the page);
+  categories `auditor_opinion` (unmodified | qualified | adverse | disclaimer) and `emphasis_of_matter` (yes | no);
+  name `auditor_firm` (must sit inside a signature quote with "Chartered Accountants").
+- **Category rule:** a category is only one of its fixed list, with an exact quote from the page that shows it
+  (unmodified needs "true and fair view" and no modified-opinion words; emphasis "yes" needs "Emphasis of Matter" or
+  "we draw attention"). "No" is never taken from the LLM: code decides it (the words are on no page of the
+  consolidated auditor's report) and the row waits for the owner. Not found is stored as not found, never "no".
+- **Found by code search, no LLM (owner's decision 3):** `contingent_unquantified_matter` = "yes" when a labelled
+  matter (a), g., a bullet or a tab-led sub-heading) in the consolidated contingent liabilities note has no amount
+  anywhere in its text ("Refer note N" alone is a cross-reference, not a matter); `auditor_other_matter` = "yes"
+  when the consolidated auditor's report has an "Other Matter" heading on a line of its own. Quote = the first
+  sentence, sliced from the page text (word for word; abbreviations such as Rs., No., Ltd. do not end a sentence).
+  "no" carries no quote and waits for the owner; a missing note or report is "not found". A quote whose numbers show
+  a gap from the PDF text layer ("1 366") is never stored or printed. Command: `python -m smt.report_facts code`.
+  Rule of thumb, not verified on other reports: the TCS CSC claim is counted as quantified because later paragraphs
+  give amounts; the TCS letter of comfort is the matter found.
+- **Owner's evidence checks before confirming (code only):** A) related-party rows: the owner's first rule (ignore
+  the first number as a note reference) failed all four rows because the first number is the Tata Sons column;
+  re-run counting all four columns: the last number equals the sum on all four rows, confirmed. B) TITAN note 30 is
+  in the consolidated statements; the Rs 179 crore (FY25 Rs 254 crore) is the total of quantified disputes a) to f)
+  (they add up); item g) (CaratLane, Enforcement Directorate show cause notice) has no amount; confirmed on the
+  owner's second decision. C) No "Emphasis of Matter" in either consolidated auditor's report, "Material Uncertainty"
+  only in standard wording: both "no" rows confirmed. On the owner's instruction, code-found "yes" rows whose quote
+  code found word for word on the page were confirmed (TCS and TITAN unquantified matter, TITAN Other Matter); the
+  TCS Other Matter "no" row has no quote and waits for the owner.
+- **Analyst `forensic_notes` (equity research desk, code only, verified rows only):** latest fiscal year with any
+  forensic row. Ratios: contingent liabilities / net worth (owners' equity at the year end), related-party loans /
+  net worth, related-party purchases / total expenses, related-party sales / revenue, borrowing costs capitalised /
+  finance costs (year figures: 4 quarters, else the full-year figure filed in March). A ratio strictly above its limit
+  gives a Check. Lenders: contingent share printed, no check (guarantees are part of a lender's business). Opinion not
+  "unmodified", emphasis "yes", Other Matter "yes" and an unquantified contingent matter "yes" give a Check with the
+  quote (first 300 characters) and the page; no amount is computed from them. Firm printed; two verified years with
+  different firms give "auditor changed"; one year only is a gap. An item with no verified row is "not found in the
+  annual report facts" (could_not_check), with "a row waits for the owner's review" only when a pending row has a
+  value. Views neutral. Features fn_contingent_share, fn_rp_loans_share, fn_rp_purchases_share, fn_rp_sales_share,
+  fn_borrowing_costs_capitalised_share. Earnings quality's "not done" list no longer names the covered items.
+- **Limits** (`src/smt/assumptions/forensic_limits.json`, version 2026-12-01, "starting values, judgement not
+  measured"): contingent 20% of net worth, related-party loans 5% of net worth, related-party purchases 10% of total
+  expenses, related-party sales 10% of revenue, borrowing costs capitalised 25% of finance costs.
+- **Stock page:** "Governance and forensic" block in key numbers (ratios from stored features; yes/no and firm read
+  from the analyst text); Check lines flow into the Checks section. The Check pattern keeps a “quote” whole, so a
+  quote with ". A" inside is not cut. Two bugs found on the real pages and fixed before merge: "(yes|no)" matched the
+  "no" in "not found"; "waits for review" was shown on rows that were never found.
+- **Point in time:** owner confirmations are known from the time they were made (17:35 to 18:05 IST on 1 Dec, after
+  the close), so pages as of 1 Dec do not use them and pages as of 2 Dec do. Not changed: this is the rule.
+- **Token use for the forensic notes:** 24,544 tokens in the real run (cap 40,000 per report, 80,000 total); the
+  evidence checks, the code items and all confirms used none.
