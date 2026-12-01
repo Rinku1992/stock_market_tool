@@ -830,3 +830,29 @@ Newest at the bottom. One entry per choice, with the reason.
   281 / 211 (price 1,320% to 2,296%); nearest row 40%; implied growth 38.2% / 44.9% / 53.4%. M&MFIN: book value per
   share Rs 197.79, price Rs 287.50, growth = risk-free 5.34%; ROE 14% Rs 186 and 18% Rs 272 at base cost of equity
   14.5%; nearest row ROE 18%; last 12 months' ROE 13.8%. No owner scenarios entered for any of them.
+
+## report_facts schema v2: value_text column (1 Dec 2026)
+
+- **Why:** the forensic notes items include categories (auditor opinion, emphasis of matter) and a name (auditor
+  firm). report_facts could only store a number. Owner chose option 1 of three (new nullable column; the others were
+  encoding categories as item names, or a separate dataset).
+- **Change:** REPORT_FACTS version 1 -> 2, new nullable `value_text` (string). Dataset gets `added_nullable`: a column
+  added later that older adapters may leave out (filled empty in `_to_table`); every other column is still required
+  by `conform`.
+- **How it was moved (owner's safeguards, in order):**
+  1. Backup: data/lake copied to data/lake_backup_2026-12-01 (2,727 files, 17,784,712 bytes, `diff -r` identical).
+     Not in git (data/ is ignored).
+  2. No LLM: `smt.data.migrate` only runs each adapter's parse() on the stored raw payload (the LLM extraction's raw
+     holds the pages sent and the model's answers). The LLM client is blocked while it runs (a call would raise).
+  3. Rebuilt into a scratch lake first: 41 raw files (annual_report_llm, owner_review, owner_correction,
+     owner_entry), each raw file's rows keep the ingested_at of its stored parse so "newest ingestion wins" is
+     unchanged. Compared the rows readers see, column by column (instrument, item, fiscal year end, value, unit,
+     page, quote, verified, published_at, extractor, check_note, source, source_ref, raw_sha256, ingested_at).
+  4. Result: rows before 61, rows after 61, differences 0; value_text empty on all 61 (TCS 25 rows: 11 LLM, 11
+     confirmations, 1 correction, 2 owner entries; TITAN 36: 11 LLM, 20 confirmations, 5 owner entries; 39 verified).
+  5. Then written into data/lake (v2 folder next to v1): same result, 61 / 61 / 0. v1 folder checksum the same before
+     and after (not changed, not deleted). Full test suite passed. TCS and TITAN pages as of 30 Nov re-run: whole
+     page identical to the v1 pages apart from the engine commit line (TCS ROIC including leases 74.6%, EV including
+     leases Rs 830,071 crore, leases Rs 11,283 crore; TITAN ROIC including leases and gold on loan 15.6%, EV Rs 468,127
+     crore, leases Rs 3,173 crore, gold on loan Rs 12,278 crore).
+- **Backup and v1 folder:** kept until the owner says otherwise.

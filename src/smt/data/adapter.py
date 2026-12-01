@@ -31,7 +31,7 @@ class SourceAdapter(Protocol):
 def _to_table(adapter: SourceAdapter, rows: list[dict], raw_sha256: str, ingested_at: datetime) -> pa.Table:
     ds = DATASETS[adapter.dataset]
     full = [
-        {"source_ref": None, **r, "source": adapter.name, "ingested_at": ingested_at,
+        {"source_ref": None, **{c: None for c in ds.added_nullable}, **r, "source": adapter.name, "ingested_at": ingested_at,
          "raw_sha256": raw_sha256, "schema_version": ds.version}
         for r in rows
     ]
