@@ -9,3 +9,4 @@ __pycache__/
 *.duckdb.wal
 .DS_Store
 /reports/
+/*.pdf
