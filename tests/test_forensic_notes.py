@@ -309,3 +309,80 @@ def test_page_never_reads_not_found_as_no(build):
         assert block[label].startswith(NA), label
     gaps = forensic_notes(ctx).could_not_check
     assert f"auditor other matter: {NOT_FOUND}" in gaps  # nothing to review on a not-found row
+
+
+# ---------------------------------------------------------------- a total added by code from listed items
+
+from smt.sources.annual_report import (Extraction, amount_lines, extract_contingent_items, sum_item_rows,  # noqa: E402
+                                       year_pair_statements)
+
+ITEM_PAGE = ("Contingencies (H crore)\n Indirect tax matters\n The Company has demands amounting to H1,446 crore and\n"
+             "H1,190 crore as at March 31, 2026 and 2025, respectively.\n Other claims\n Claims aggregating H301 crore and "
+             "H248 crore as at March 31, 2026 and 2025, respectively, against the Group.\n")
+
+
+def item(label, fy, value, quote, page=7):
+    return {"label": label, "fiscal_year_end": fy, "value": value, "unit": "crore", "page": page, "quote": quote}
+
+
+def items_ex(items, lines=4):
+    import json
+    ex = Extraction("TEST", ISIN, "x.pdf", "ab" * 32, FY, date(2026, 5, 15), "fake")
+    ex.calls.append({"items": ["contingent_liabilities_total"], "pages": {"7": ITEM_PAGE}, "kind": "sum_items",
+                     "response": json.dumps({"items": items}), "amount_lines": lines, "year_pairs": 2})
+    return ex
+
+
+GOOD = [item("Indirect tax matters", "2026-03-31", 1446, "demands amounting to H1,446 crore and"),
+        item("Other claims", "2026-03-31", 301, "Claims aggregating H301 crore and H248 crore"),
+        item("Indirect tax matters", "2025-03-31", 1190, "H1,190 crore as at March 31, 2026 and 2025"),
+        item("Other claims", "2025-03-31", 248, "Claims aggregating H301 crore and H248 crore")]
+
+
+def test_amount_lines_and_year_pairs_by_code():
+    assert len(amount_lines(ITEM_PAGE)) == 3 and year_pair_statements(ITEM_PAGE) == 2
+
+
+def test_code_adds_the_listed_items_and_keeps_the_list():
+    rows = {r["fiscal_year_end"]: r for r in fact_rows(items_ex(GOOD, lines=2))}
+    r26, r25 = rows[FY], rows[date(2025, 3, 31)]
+    assert r26["value"] == pytest.approx(1747 * 1e7) and r25["value"] == pytest.approx(1438 * 1e7)  # 1,446 + 301; 1,190 + 248
+    assert r26["verified"] is False and r26["quote"] is None
+    assert r26["check_note"].startswith("needs review: sum of 2 listed items, added by code: Indirect tax matters 1,446")
+    assert "count check: 2 items against 2 amount lines in the note (equal)" in r26["check_note"]
+
+
+def test_count_mismatch_is_shown():
+    r = next(r for r in fact_rows(items_ex(GOOD, lines=3)) if r["fiscal_year_end"] == FY)
+    assert "2 items against 3 amount lines in the note (NOT equal)" in r["check_note"]
+
+
+def test_a_failed_item_gives_no_total():
+    bad = [dict(GOOD[0], quote="demands amounting to H1,464 crore and", value=1464)] + GOOD[1:]
+    r = next(r for r in fact_rows(items_ex(bad)) if r["fiscal_year_end"] == FY)
+    assert r["value"] is None and r["check_note"].startswith("items failed a check, no total")
+    assert "quote is not on page 7 word for word" in r["check_note"]
+
+
+def test_items_dry_run_makes_no_call(monkeypatch, tmp_path):
+    monkeypatch.setenv("SMT_LLM_DRY_RUN", "1")
+    llm = FakeLLM(FeatureStore(), {"report_facts": "{}"})
+    ex = extract_contingent_items(llm, tmp_path / "none.pdf", "TEST", ISIN, FY, None, [1], ITEM_PAGE, pages=[ITEM_PAGE])
+    assert llm.sent == 0 and llm.run_tokens == 0 and ex.calls[0]["amount_lines"] == 3
+    rows, items_checked = sum_item_rows(ex, ex.calls[0], [FY])
+    assert rows == [] and items_checked == []
+
+
+def test_a_year_swap_fails_the_year_check():
+    swapped = [dict(GOOD[1], fiscal_year_end="2025-03-31"), dict(GOOD[3], fiscal_year_end="2026-03-31")] + \
+        [GOOD[0], GOOD[2]]
+    rows = {r["fiscal_year_end"]: r for r in fact_rows(items_ex(swapped))}
+    assert rows[FY]["value"] is None and "year check failed: the page gives 248 for 2025" in rows[FY]["check_note"]
+    assert rows[date(2025, 3, 31)]["value"] is None
+
+
+def test_analyst_marks_a_code_sum(build):
+    row = dict(f("contingent_liabilities_total", FY25, 520), check_note="needs review: sum of 3 listed items, added "
+               "by code: a; b; c", verified=True)
+    _, r = run(build, [row] + AUDIT_ROWS)
+    assert "Contingent liabilities Rs 520 crore (code sum of listed items, no printed total) (page 1" in r.finding

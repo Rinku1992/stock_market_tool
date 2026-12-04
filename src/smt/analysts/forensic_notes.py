@@ -152,7 +152,9 @@ def forensic_notes(ctx: AnalystContext) -> AnalystReport:
         if r is None or r["value"] is None:
             not_found(item, name)
             continue
-        s = f"{name} {_cr(r['value'])} (page {r['page']}"
+        summed = "added by code" in f"{r.get('check_note') or ''} {r.get('source_ref') or ''}"
+        s = f"{name} {_cr(r['value'])}" + (" (code sum of listed items, no printed total)" if summed else "") + \
+            f" (page {r['page']}"
         r0 = row(item, fy0)
         s += f"; {_fy(fy0)} {_cr(r0['value'])})" if r0 and r0["value"] is not None else f"; {_fy(fy0)}: {NOT_FOUND})"
         base, how = base_value(b.fin if b else None, fy, base_name)
