@@ -748,6 +748,110 @@ def extract_forensic(llm, pdf_path: str | Path, symbol: str, instrument_id: str,
     return ex
 
 
+# ---------------------------------------------------------------- a total added by code from listed items
+
+ITEMS_SYSTEM = ("You copy figures from annual report pages with exact quotes. You never calculate, add up or convert "
+                "numbers, and you never give a total. Answer with JSON only.")
+_YEAR_PAIR = re.compile(r"\d[\d,]*(?:\.\d+)?\s*crores?\s+and\s+\S{0,2}\s*\d[\d,]*(?:\.\d+)?\s*crores?\s+as\s+at", re.I)
+
+
+def amount_lines(text: str) -> list[str]:
+    """Lines of a note that carry an amount (currency sign, or a number with crore / lakh / million)."""
+    return [ln.strip() for ln in text.splitlines() if _AMOUNT.search(ln)]
+
+
+def year_pair_statements(text: str) -> int:
+    """Statements of the form "X crore and Y crore as at <date> and <date>" (one amount per year)."""
+    return len(_YEAR_PAIR.findall(re.sub(r"\s+", " ", text)))
+
+
+def build_items_prompt(company: str, years: list[date], pages: dict[int, str]) -> str:
+    yrs = ", ".join(str(y) for y in years)
+    body = "\n\n".join(f"=== PAGE {n} ===\n{t}" for n, t in sorted(pages.items()))
+    return f"""Company: {company}. Annual report pages are below, each starting with "=== PAGE n ===".
+
+List every CONTINGENT LIABILITY item (consolidated) that these pages give an amount for, one fact per item and fiscal
+year ending {yrs}. Contingent liabilities are claims or demands not provided for in the accounts (for example tax
+demands being contested, claims not acknowledged as debts, guarantees). Leave out capital commitments, amounts the
+pages say are already provided for, and amounts the pages say are not included in contingent liabilities.
+
+Rules:
+- Never add figures up and never give a total.
+- "label": the item's heading or label as printed (for example "Indirect tax matters").
+- "value": the number exactly as printed; "unit": "crore", "lakh" or "million" as the page states it.
+- "page": the page number from the "=== PAGE n ===" line.
+- "quote": one continuous piece of text copied exactly from that page, containing the number.
+
+Answer with this JSON only:
+{{"items": [{{"label": "...", "fiscal_year_end": "YYYY-MM-DD", "value": 0, "unit": "crore", "page": 0, "quote": "..."}}],
+ "not_found": []}}
+
+{body}"""
+
+
+def extract_contingent_items(llm, pdf_path: str | Path, symbol: str, instrument_id: str, fiscal_year_end: date,
+                             filed_on: date | None, page_numbers: list[int], note_text: str,
+                             pages: list[str] | None = None) -> Extraction:
+    """One call: the listed contingent liability items with quotes. Code adds them later (fact_rows); the counts of
+    amount lines and year-pair statements in the note are kept for the count check."""
+    pdf_path = Path(pdf_path)
+    pages = pages if pages is not None else pdf_pages(pdf_path)
+    years = [fiscal_year_end, fiscal_year_end.replace(year=fiscal_year_end.year - 1)]
+    ex = Extraction(symbol, instrument_id, pdf_path.name, hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+                    if pdf_path.exists() else "", fiscal_year_end, filed_on, llm.model_for(TASK))
+    sent = {n: pages[n - 1] for n in page_numbers}
+    text = llm.complete(task=TASK, system=ITEMS_SYSTEM, prompt=build_items_prompt(symbol, years, sent),
+                        max_tokens=FORENSIC_MAX_OUTPUT_TOKENS)
+    ex.calls.append({"items": ["contingent_liabilities_total"], "pages": {str(k): v for k, v in sent.items()},
+                     "response": text, "kind": "sum_items", "amount_lines": len(amount_lines(note_text)),
+                     "year_pairs": year_pair_statements(note_text)})
+    return ex
+
+
+SUM_NOTE = "sum of {n} listed items, added by code"
+
+
+def sum_item_rows(ex: Extraction, call: dict, years: list[date]) -> tuple[list[dict], list[dict]]:
+    """(total rows per year, checked items). A total is only given for a year whose items all pass the checks; it
+    stays "needs review", and the count check compares the item count with the note's amount lines."""
+    sent = {int(k): v for k, v in call["pages"].items()}
+    try:
+        raw = parse_response(call["response"]).get("items") or []
+    except (ValueError, json.JSONDecodeError) as e:
+        raw, err = [], f"answer was not valid JSON ({e})"
+    else:
+        err = None
+    known = {"contingent_liabilities_total": ITEM_BY_NAME["contingent_liabilities_total"]}
+    items = []
+    for it in raw:
+        clean, why = check_fact({**it, "item": "contingent_liabilities_total"}, sent, years, known)
+        items.append({"label": str(it.get("label") or "").strip(), **clean, "why": why})
+    rows = []
+    for fy in years:
+        mine = [i for i in items if i["fiscal_year_end"] == fy]
+        failed = [i for i in mine if i["why"] and not i["why"].startswith("needs review")]
+        if err or not mine:
+            continue
+        n, lines, pairs = len(mine), call.get("amount_lines"), call.get("year_pairs")
+        listing = "; ".join(f"{i['label'] or '?'} {i['value'] / 1e7:,.0f} crore (page {i['page']})" if i["value"]
+                            is not None else f"{i['label'] or '?'}: {i['why']}" for i in mine)
+        count = (f"count check: {n} items against {lines} amount lines in the note "
+                 f"({'equal' if n == lines else 'NOT equal'}); {pairs} year-pair amount statements")
+        if failed:
+            note = f"items failed a check, no total: {listing}; {count}"
+            value = None
+        else:
+            note = f"needs review: {SUM_NOTE.format(n=n)}: {listing}; {count}"
+            value = sum(i["value"] for i in mine)
+        rows.append({"instrument_id": ex.instrument_id, "extractor": ex.extractor,
+                     "published_at": published_at_for(ex.filed_on) if ex.filed_on else None,
+                     "source_ref": f"{ex.pdf_file} sha256:{ex.pdf_sha256[:12]}", "item": "contingent_liabilities_total",
+                     "fiscal_year_end": fy, "value": value, "unit": "crore" if value is not None else None,
+                     "page": min(i["page"] for i in mine if i["page"]) if any(i["page"] for i in mine) else None,
+                     "quote": None, "value_text": None, "verified": False, "check_note": note})
+    return rows, items
+
+
 def fact_rows(ex: Extraction) -> list[dict]:
     """Check every fact the LLM gave. One row per item and year; failures kept with verified = false."""
     years = [ex.fiscal_year_end, ex.fiscal_year_end.replace(year=ex.fiscal_year_end.year - 1)]
@@ -755,6 +859,10 @@ def fact_rows(ex: Extraction) -> list[dict]:
     rows: dict[tuple, dict] = {}
     unplaced = 0
     for call in ex.calls:
+        if call.get("kind") == "sum_items":  # listed items added by code, below
+            for r in sum_item_rows(ex, call, years)[0]:
+                rows[(r["item"], r["fiscal_year_end"])] = r
+            continue
         sent = {int(k): v for k, v in call["pages"].items()}
         try:
             facts = parse_response(call["response"]).get("facts") or []

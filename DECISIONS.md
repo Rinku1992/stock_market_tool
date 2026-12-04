@@ -957,3 +957,26 @@ Newest at the bottom. One entry per choice, with the reason.
   5. docs/agent_tree.html was not updated: fixed (LOG entry).
   6. The owner's decision on rule 3 is recorded only in these lines. Its source is the owner's message in the build
      session of 4 Dec 2026, quoting the decision of 1 Dec 2026. Logged here as the record.
+
+## Forensic second pass: TCS contingent liabilities, TITAN related parties (4 Dec 2026)
+
+- **TCS note 20 (pages 227 to 229), by code first.** No contingent total is printed. The word "total" appears only in
+  the next note's subsidiary table on p229. Amount lines in the note: 13 (capital commitments; indirect tax demands
+  1,446 / 1,190; claims not acknowledged as debts 301 / 248; the CSC case, already provided for, with several US$
+  amounts). "Direct tax matters: Refer note 17" points to p224 to 225 (583 / 1,073; a further 318 / 318 is "not
+  included above", indemnified by the seller of TCS e-Serve).
+- **Listed items, added by code:** new path `python -m smt.report_facts items` (`extract_contingent_items`,
+  `sum_item_rows`). The LLM lists each contingent item with label, year, value and quote, and never a total. Code
+  checks each item (quote on the page word for word, number in the quote), adds the items per year only when every
+  item of that year passes, and stores the total as needs review with "sum of N listed items, added by code", the item
+  list and a count check (items against amount lines in the note; year-pair statements printed too). Pages sent: 225
+  (note 17, by the note's own reference), 227, 228. Result: FY26 Rs 2,330 crore (583 + 1,446 + 301), FY25 Rs 2,511
+  crore (1,073 + 1,190 + 248). Not confirmed: the owner's count check fails (3 items against 13 amount lines; the extra
+  lines are capital commitments and the provided-for CSC case). The owner decides which count rule applies.
+- **TITAN related parties (note 34, pages 444 to 449), by code first.** The transactions table (pages 446 to 449) and
+  the balances table (page 449) have columns Relationship | FY26 | FY25, one line per party. There is no total column
+  and no total row, some lines show one number only (the year can't be told from the text), and no loans balance is
+  listed (inter-corporate deposits appear only as transactions: placed 32 and redeemed 175 in FY25). Under the
+  printed-total rule the LLM could only answer "not found", so no call was made (0 tokens). The rows stay not found.
+- **Budget:** dry run estimate 6,101 (TCS only, under the 12,000 limit); real run 5,214 tokens.
+- **Red team RISK items for this branch:** logged below when the review is run.

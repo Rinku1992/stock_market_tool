@@ -5,6 +5,10 @@
     SMT_LLM_DRY_RUN=1 python -m smt.report_facts TCS data/annual_reports/TCS_FY26.pdf --fy-end 2026-03-31 --set forensic
     python -m smt.report_facts code TCS data/annual_reports/TCS_FY26.pdf --fy-end 2026-03-31 --filed-on YYYY-MM-DD
 
+    SMT_LLM_DRY_RUN=1 python -m smt.report_facts items TCS data/annual_reports/TCS_FY26.pdf --fy-end 2026-03-31 \
+        --pages 225,227,228 --filed-on YYYY-MM-DD
+
+`items` asks for each listed contingent liability item with its quote; code adds them (needs review, count check).
 `code` stores the items found by code search alone (contingent_unquantified_matter, auditor_other_matter): no LLM.
 
 --filed-on is the date the annual report was filed (it becomes published_at). It is needed to store
@@ -118,6 +122,44 @@ def add(argv: list[str]) -> None:
           f"verified True; check note: {new['check_note']}\n    quote: {new['quote']!r}")
 
 
+def items(argv: list[str]) -> None:
+    from smt.sources.annual_report import amount_lines, contingent_note, extract_contingent_items, sum_item_rows
+
+    p = argparse.ArgumentParser(prog="smt.report_facts items")
+    p.add_argument("symbol"); p.add_argument("pdf")
+    p.add_argument("--fy-end", type=date.fromisoformat, required=True)
+    p.add_argument("--filed-on", type=date.fromisoformat)
+    p.add_argument("--pages", required=True, help="PDF pages to send, e.g. 225,227,228")
+    p.add_argument("--isin")
+    args = p.parse_args(argv)
+    lake = _lake()
+    isin = _isin(lake, args.symbol, args.isin, p)
+    llm = ClaudeClient(FeatureStore(os.environ.get("SMT_DB_PATH", "data/smt.duckdb")))
+    if not llm.dry_run and args.filed_on is None:
+        p.error("--filed-on is needed to store facts. It is never guessed.")
+    pages = pdf_pages(args.pdf)
+    note = contingent_note(pages)
+    if note is None:
+        p.error("no contingent liabilities note found in the consolidated statements")
+    num, text, spans = note
+    print(f"{args.symbol.upper()}: contingent liabilities note {num}, pages {spans[0][0]} to {spans[-1][0]}; "
+          f"amount lines in the note: {len(amount_lines(text))}")
+    ex = extract_contingent_items(llm, args.pdf, args.symbol.upper(), isin, args.fy_end, args.filed_on,
+                                  [int(x) for x in args.pages.split(",")], text, pages=pages)
+    if llm.dry_run:
+        print(f"Dry run: estimated tokens {llm.dry_run_tokens:,}. Nothing stored.")
+        return
+    ingest(ReportFactsRecord(ex), lake)
+    years = [args.fy_end, args.fy_end.replace(year=args.fy_end.year - 1)]
+    rows, checked = sum_item_rows(ex, ex.calls[0], years)
+    print(f"Stored. Tokens used this run: {llm.run_tokens:,}. Items returned: {len(checked)}")
+    for i in checked:
+        v = f"Rs {i['value'] / 1e7:,.2f} crore" if i["value"] is not None else "-"
+        print(f"- item {i['label']!r} FY ending {i['fiscal_year_end']}: {v}; page {i['page']}; check: "
+              f"{i['why'] or 'passed (quote on the page word for word, number in the quote)'}\n    quote: {i['quote']!r}")
+    print_rows(rows)
+
+
 def by_code(argv: list[str]) -> None:
     p = argparse.ArgumentParser(prog="smt.report_facts code")
     p.add_argument("symbol"); p.add_argument("pdf")
@@ -172,6 +214,8 @@ def main(argv: list[str] | None = None) -> None:
         return add(argv[1:])
     if argv and argv[0] == "code":
         return by_code(argv[1:])
+    if argv and argv[0] == "items":
+        return items(argv[1:])
     p = argparse.ArgumentParser(prog="smt.report_facts")
     p.add_argument("symbol")
     p.add_argument("pdf")
