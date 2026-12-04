@@ -7,10 +7,15 @@ Read `docs/BLUEPRINT.md`, `docs/ANALYST_CHECKLIST.md`, `docs/DATA_CONTRACT.md` a
 1. Never read, print, commit or upload `.env`, `data/.kite_token.json`, or any key or token.
 2. Never place, modify or cancel orders. Kite is used read-only.
 3. Data sources allowed: paid licensed APIs; official public sources (NSE and BSE filings, company
-   investor pages, rating agency notes); and other sites only if their terms allow automated access.
-   Check the terms and robots.txt before automating a site, and note the check in `DECISIONS.md`.
-   Never get around a login, paywall or anti-bot block. No unofficial API wrappers.
-   Collected data gets a lower trust tag and must be cross-checked before it can move a verdict.
+   investor pages, rating agency notes); and other sites as below. No unofficial API wrappers.
+   Other sites may be read by code unless their terms of use or robots.txt forbid automated
+   access. Before automating a site: read both, and record the site, the two URLs, what they say,
+   and the date in the site register. Re-check every 90 days. If either forbids it, or a login,
+   paywall, CAPTCHA or block appears, stop: never get around it. Fetch slowly (no more than one
+   request every 5 seconds per site) and identify the client honestly. Collected data keeps a
+   lower trust tag and must be cross-checked before it can move a verdict.
+   (Site register: `src/smt/sources/site_register.json`; every such fetch calls
+   `smt.sources.site_guard.before_fetch` first. Owner's decision, 1 Dec 2026.)
 4. Only `src/smt/graph.py` may import LangGraph. Analysts are plain functions.
 5. All LLM calls go through `src/smt/llm.py`.
 6. All data enters through an adapter and the contract in `src/smt/data/contract.py`.
@@ -30,6 +35,9 @@ Read `docs/BLUEPRINT.md`, `docs/ANALYST_CHECKLIST.md`, `docs/DATA_CONTRACT.md` a
   `gh run list --limit 1`. A red run on `main` is fixed before any new work.
 - After a push, check that new files are really in git: `git ls-files <path>`.
 - Log each design choice in `DECISIONS.md` with the reason.
+- Before merging any branch, run the red-team agent on it. Fix every BLOCK item or stop and ask the
+  owner. Log RISK items in DECISIONS.md. End your reply with a 'Red team note' that prints the
+  agent's output as it is.
 - Update the status table in `docs/BLUEPRINT.md` when a phase step is done.
 - Keep `docs/agent_tree.html` current: the PROGRESS block (now, next, waiting on the owner), the
   LOG list, and each analyst's status code. It is the owner's view of what is being built.

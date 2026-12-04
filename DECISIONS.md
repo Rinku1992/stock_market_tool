@@ -920,3 +920,26 @@ Newest at the bottom. One entry per choice, with the reason.
   the close), so pages as of 1 Dec do not use them and pages as of 2 Dec do. Not changed: this is the rule.
 - **Token use for the forensic notes:** 24,544 tokens in the real run (cap 40,000 per report, 80,000 total); the
   evidence checks, the code items and all confirms used none.
+
+## Red team agent and the scraping rule (4 Dec 2026)
+
+- **Red team before every merge (owner's decision, 1 Dec 2026).** `.claude/agents/red-team.md` (Claude Code subagent:
+  Markdown with YAML front matter `name`, `description`, `tools`). Tools: Read, Grep, Glob, Bash. The file format
+  has no way to limit Bash to read-only commands (not verified that a per-command pattern works in the `tools` line),
+  so the read-only limit is in its brief: git read commands, grep and pytest only; never edit, commit or push.
+  Output at most 12 lines: BLOCK (hard rules only), RISK, OK, each with evidence. It does not vote on design: a
+  written rule, else a small test of both ways, else the owner. CLAUDE.md working rule added: run it before every
+  merge, fix every BLOCK or ask the owner, log RISK items here, end the reply with its note as it is.
+  A subagent file written during a session is only picked up by a new session (not verified otherwise), so in the
+  session that created it the brief was run through a general-purpose agent with the file's text as its prompt.
+- **Scraping rule (owner's decision, 1 Dec 2026).** Hard rule 3 now lets code read other sites unless their terms
+  of use or robots.txt forbid automated access, with a site register (`src/smt/sources/site_register.json`,
+  shipped empty), a re-check every 90 days, a stop at any login, paywall, CAPTCHA or block, at most one request per
+  5 seconds per site and an honest client name. Paid APIs, official sources and the ban on unofficial API wrappers
+  are unchanged; collected data keeps a lower trust tag.
+- **Enforced in code:** `smt.sources.site_guard.before_fetch(url)` refuses a host with no entry, an incomplete
+  entry, allowed = "no", a check older than 90 days or dated in the future, and waits so requests to one host are
+  at least 5 seconds apart (per process); it returns a User-Agent that says it is an automated research client (no
+  personal details). `check_response` stops at HTTP 401, 402, 403, 407, 429, 451 or CAPTCHA / login / paywall words.
+  A test scans `src/` and fails if a module imports an HTTP library without calling `before_fetch`; only
+  `sources/kite.py` (paid licensed API) is exempt. No site added, no scraper built, nothing fetched.
