@@ -35,7 +35,7 @@ def current_facts(lake: Lake, instrument_id: str | None = None, as_of: datetime 
     if as_of:
         where.append("published_at <= ?"); params.append(as_of)
     cols = ["instrument_id", "fiscal_year_end", "item", "value", "unit", "page", "quote", "extractor", "verified",
-            "check_note", "source", "raw_sha256", "value_text", "epoch(published_at)"]
+            "check_note", "source", "raw_sha256", "value_text", "source_ref", "epoch(published_at)"]
     sql = (f"SELECT {', '.join(cols)} FROM (SELECT *, row_number() OVER (PARTITION BY instrument_id, fiscal_year_end, item "
            f"ORDER BY published_at DESC, ingested_at DESC) AS rn FROM {lake.read_sql('report_facts')} "
            f"WHERE {' AND '.join(where)}) WHERE rn = 1 ORDER BY instrument_id, item, fiscal_year_end")

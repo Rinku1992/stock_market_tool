@@ -371,3 +371,18 @@ def test_items_dry_run_makes_no_call(monkeypatch, tmp_path):
     assert llm.sent == 0 and llm.run_tokens == 0 and ex.calls[0]["amount_lines"] == 3
     rows, items_checked = sum_item_rows(ex, ex.calls[0], [FY])
     assert rows == [] and items_checked == []
+
+
+def test_a_year_swap_fails_the_year_check():
+    swapped = [dict(GOOD[1], fiscal_year_end="2025-03-31"), dict(GOOD[3], fiscal_year_end="2026-03-31")] + \
+        [GOOD[0], GOOD[2]]
+    rows = {r["fiscal_year_end"]: r for r in fact_rows(items_ex(swapped))}
+    assert rows[FY]["value"] is None and "year check failed: the page gives 248 for 2025" in rows[FY]["check_note"]
+    assert rows[date(2025, 3, 31)]["value"] is None
+
+
+def test_analyst_marks_a_code_sum(build):
+    row = dict(f("contingent_liabilities_total", FY25, 520), check_note="needs review: sum of 3 listed items, added "
+               "by code: a; b; c", verified=True)
+    _, r = run(build, [row] + AUDIT_ROWS)
+    assert "Contingent liabilities Rs 520 crore (code sum of listed items, no printed total) (page 1" in r.finding

@@ -752,7 +752,7 @@ def extract_forensic(llm, pdf_path: str | Path, symbol: str, instrument_id: str,
 
 ITEMS_SYSTEM = ("You copy figures from annual report pages with exact quotes. You never calculate, add up or convert "
                 "numbers, and you never give a total. Answer with JSON only.")
-_YEAR_PAIR = re.compile(r"\d[\d,]*(?:\.\d+)?\s*crores?\s+and\s+\S{0,2}\s*\d[\d,]*(?:\.\d+)?\s*crores?\s+as\s+at", re.I)
+_YEAR_PAIR = re.compile(r"\d[\d,]*(?:\.\d+)?\s*crores?\s+and\s+[^\d\s]{0,2}\s*\d[\d,]*(?:\.\d+)?\s*crores?\s+as\s+at", re.I)
 
 
 def amount_lines(text: str) -> list[str]:
@@ -809,6 +809,28 @@ def extract_contingent_items(llm, pdf_path: str | Path, symbol: str, instrument_
 
 
 SUM_NOTE = "sum of {n} listed items, added by code"
+_PAIR_YEARS = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*crores?\s+and\s+[^\d\s]{0,2}\s*(\d[\d,]*(?:\.\d+)?)\s*crores?\s+as\s+at\s+"
+                         r"[A-Za-z]+\s+\d{1,2},?\s+(\d{4})\s+and\s+(\d{4})", re.I)
+
+
+def item_year_check(clean: dict, page_text: str, printed) -> str | None:
+    """For "X crore and Y crore as at March 31, 2026 and 2025" on the page: X belongs to the first year, Y to the
+    second. A failure reason when the item's year does not match its number; None when it matches or no such
+    statement holds the number (then the year is not checked by code and the item is held for review anyway)."""
+    try:
+        v = Decimal(str(printed).replace(",", "").strip("() "))
+    except InvalidOperation:
+        return None
+    for m in _PAIR_YEARS.finditer(re.sub(r"\s+", " ", page_text)):
+        a, b = (Decimal(x.replace(",", "")) for x in m.group(1, 2))
+        ya, yb = int(m.group(3)), int(m.group(4))
+        if v in (a, b) and a != b:
+            want = ya if v == a else yb
+            if clean["fiscal_year_end"].year != want:
+                return (f"year check failed: the page gives {v:,} for {want} (\"{m.group(0)[:60]}...\"), not for "
+                        f"{clean['fiscal_year_end'].year}")
+            return None
+    return None
 
 
 def sum_item_rows(ex: Extraction, call: dict, years: list[date]) -> tuple[list[dict], list[dict]]:
@@ -825,6 +847,9 @@ def sum_item_rows(ex: Extraction, call: dict, years: list[date]) -> tuple[list[d
     items = []
     for it in raw:
         clean, why = check_fact({**it, "item": "contingent_liabilities_total"}, sent, years, known)
+        if (why is None or why.startswith("needs review")) and clean["value"] is not None:
+            year_why = item_year_check(clean, sent[clean["page"]], it.get("value"))
+            why = year_why if year_why else why
         items.append({"label": str(it.get("label") or "").strip(), **clean, "why": why})
     rows = []
     for fy in years:
@@ -834,7 +859,7 @@ def sum_item_rows(ex: Extraction, call: dict, years: list[date]) -> tuple[list[d
             continue
         n, lines, pairs = len(mine), call.get("amount_lines"), call.get("year_pairs")
         listing = "; ".join(f"{i['label'] or '?'} {i['value'] / 1e7:,.0f} crore (page {i['page']})" if i["value"]
-                            is not None else f"{i['label'] or '?'}: {i['why']}" for i in mine)
+                            is not None and not (i["why"] or "").startswith("year check") else f"{i['label'] or '?'}: {i['why']}" for i in mine)
         count = (f"count check: {n} items against {lines} amount lines in the note "
                  f"({'equal' if n == lines else 'NOT equal'}); {pairs} year-pair amount statements")
         if failed:

@@ -979,4 +979,17 @@ Newest at the bottom. One entry per choice, with the reason.
   listed (inter-corporate deposits appear only as transactions: placed 32 and redeemed 175 in FY25). Under the
   printed-total rule the LLM could only answer "not found", so no call was made (0 tokens). The rows stay not found.
 - **Budget:** dry run estimate 6,101 (TCS only, under the 12,000 limit); real run 5,214 tokens.
-- **Red team RISK items for this branch:** logged below when the review is run.
+- **Red team RISK items on this branch (4 Dec 2026) and what was done:**
+  1. The meaning of `contingent_liabilities_total` changed: it is the printed total, but a code sum is now stored
+     under the same name. Kept one name, on the owner's instruction ("stores the total"). The contract
+     (docs/DATA_CONTRACT.md) now says a code sum is allowed when no total is printed, always marked "sum of N listed
+     items, added by code". The analyst prints "(code sum of listed items, no printed total)", reading check_note,
+     or source_ref after a confirm. current_facts now also returns source_ref.
+  2. Each item's year was not checked by code: fixed. For "X crore and Y crore as at <date> <year> and <year>" on the
+     page, X belongs to the first year and Y to the second, and a swap fails the item (test added). The TCS items
+     all pass; the stored rows were rebuilt from the cached answer at 0 tokens.
+  3. The count check compares different scopes: the 13 amount lines are note 20 only, while the direct tax item
+     comes from note 17. So it can't come out equal for TCS: open item for the owner (which count rule).
+  4. An item worth exactly 0 was listed without its value: fixed (`is not None`).
+  The red team also found that the year-pair pattern could let the rupee letter "H" swallow a digit ("H248" read as
+  48). It was caught by the new test and fixed in both patterns.
