@@ -943,3 +943,17 @@ Newest at the bottom. One entry per choice, with the reason.
   personal details). `check_response` stops at HTTP 401, 402, 403, 407, 429, 451 or CAPTCHA / login / paywall words.
   A test scans `src/` and fails if a module imports an HTTP library without calling `before_fetch`; only
   `sources/kite.py` (paid licensed API) is exempt. No site added, no scraper built, nothing fetched.
+- **Red team RISK items on this branch (4 Dec 2026) and what was done:**
+  1. The guard test passed if "before_fetch(" appeared in a comment, and missed `from urllib import request` and
+     curl/wget: fixed. The test now parses each module and needs real calls, covers more HTTP libraries, and refuses
+     curl/wget in strings.
+  2. Nothing made scrapers call `check_response`: fixed. The same test needs both calls in any module that imports an
+     HTTP library.
+  3. Whether official NSE/BSE fetches need the register is not settled. Rule 3 names only "other sites", so official
+     sources are outside the register. A future NSE/BSE fetcher would still fail the test unless it calls both guard
+     functions or is exempted by name: open item for the owner.
+  4. Loose PDFs in the repo root could be committed by `git add .`: `/*.pdf` added to .gitignore (root only). The
+     files themselves were not touched.
+  5. docs/agent_tree.html was not updated: fixed (LOG entry).
+  6. The owner's decision on rule 3 is recorded only in these lines. Its source is the owner's message in the build
+     session of 4 Dec 2026, quoting the decision of 1 Dec 2026. Logged here as the record.

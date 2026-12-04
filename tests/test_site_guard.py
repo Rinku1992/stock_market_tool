@@ -100,15 +100,42 @@ def test_login_paywall_captcha_or_block_stops(status, text):
     check_response(URL, 200, "a normal page")
 
 
+def _calls(tree) -> set[str]:
+    import ast
+    out = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call):
+            f = n.func
+            out.add(f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", ""))
+    return out
+
+
 def test_every_http_client_goes_through_the_guard():
-    """A module that imports an HTTP library must call before_fetch, unless it is a paid licensed API (Kite)."""
+    """A module that fetches over HTTP must really CALL before_fetch and check_response (a comment does not count),
+    unless it is a paid licensed API (Kite). curl or wget through a shell are refused outright."""
+    import ast
     src = Path(sg.__file__).resolve().parents[1]
-    exempt = {"sources/kite.py": "paid licensed API (rule 3), not web scraping"}
-    http = re.compile(r"^\s*(import|from)\s+(httpx|requests|aiohttp|urllib\.request|urllib3|http\.client)\b", re.M)
+    exempt = {"sources/kite.py": "paid licensed API (rule 3), not web scraping", "sources/site_guard.py": "the guard"}
+    http = re.compile(r"^\s*(import|from)\s+(httpx|requests|aiohttp|urllib3|http\.client|urllib\.request|urllib\s+import\s+"
+                      r"request|pycurl|scrapy|selenium|playwright)\b", re.M)
+    shell = re.compile(r"[\"'\[ ](curl|wget)[\"' ]")
     bad = []
     for f in src.rglob("*.py"):
         rel = f.relative_to(src).as_posix()
+        if rel in exempt:
+            continue
         text = f.read_text()
-        if http.search(text) and rel not in exempt and "before_fetch(" not in text:
-            bad.append(rel)
+        if shell.search(text):
+            bad.append(f"{rel}: curl or wget")
+        if http.search(text):
+            calls = _calls(ast.parse(text))
+            missing = {"before_fetch", "check_response"} - calls
+            if missing:
+                bad.append(f"{rel}: does not call {', '.join(sorted(missing))}")
     assert bad == []
+
+
+def test_the_scan_catches_a_comment_only_module(tmp_path):
+    import ast
+    text = "import httpx\n# before_fetch(url) and check_response(url, s) are called elsewhere\n"
+    assert {"before_fetch", "check_response"} - _calls(ast.parse(text)) == {"before_fetch", "check_response"}
