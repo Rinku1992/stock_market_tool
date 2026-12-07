@@ -20,7 +20,8 @@ from smt.data.lake import Lake
 from smt.data.members import index_members, symbol_to_isin
 from smt.data.holdings import latest_holdings, loaded_quarters, top_holdings
 from smt.sources.nse_files import NseIndexListFile
-from smt.sources.nse_results import IST, NseResultsSegmentsFile, NseResultsXbrlFile, parse_results_xbrl
+from smt.sources.nse_results import (IST, NseResultsSegmentsFile, NseResultsSegmentValuesFile, NseResultsXbrlFile,
+                                     parse_results_xbrl, parse_segment_values)
 
 
 def find_gaps(lake: Lake, instrument_id: str, pct: float = 20.0) -> list[tuple]:
@@ -50,6 +51,7 @@ def load_results(lake: Lake, paths: list[str], isin: str | None = None, broadcas
         ingest(NseResultsXbrlFile(path, isin=use, broadcast_ist=when), lake)
         if rf.segments:
             ingest(NseResultsSegmentsFile(path, isin=use, broadcast_ist=when), lake)
+            ingest(NseResultsSegmentValuesFile(path, isin=use, broadcast_ist=when), lake)
         kind = "consolidated" if rf.consolidated else "standalone"
         print(f"{rf.symbol} {kind}, period ended {rf.period_end}: {len(rf.facts)} figures stored")
 
@@ -69,6 +71,30 @@ def rebuild_index_members(lake: Lake) -> int:
         reparse(adapter, lake, lake.root / m["path"])
         n += 1
     return n
+
+
+def rebuild_segment_values(lake: Lake, symbols: set[str] | None = None) -> list[tuple]:
+    """Re-parse every stored raw results file into segment_values. No download, no file needed.
+    Returns (symbol, period start, period end, reconciled, note) for every period loaded."""
+    import json
+
+    manifest, out = lake.raw / "manifest.jsonl", []
+    for line in manifest.read_text().splitlines() if manifest.exists() else []:
+        m = json.loads(line)
+        if m["source"] != "nse_manual_file" or m["dataset"] != "financials":
+            continue
+        payload = Lake.load_raw(lake.root / m["path"])
+        if symbols and parse_results_xbrl(payload).symbol not in symbols:
+            continue
+        rf, vals, recon = parse_segment_values(payload)
+        if not vals:
+            continue
+        meta = m["meta"]
+        when = datetime.fromisoformat(meta["broadcast_ist"]) if meta.get("broadcast_ist") else None
+        isin = meta.get("isin") or rf.isin
+        reparse(NseResultsSegmentValuesFile(meta["file"], isin=isin, broadcast_ist=when), lake, lake.root / m["path"])
+        out += [(rf.symbol, s, e, ok, note) for (s, e), (ok, note) in recon.items()]
+    return sorted(out, key=lambda r: (r[0], r[2], r[1] or r[2]))
 
 
 def print_top_holdings(lake: Lake, n: int) -> None:
@@ -99,11 +125,19 @@ def main(argv: list[str] | None = None) -> None:
     rs.add_argument("--isin", help="needed only for older files that have no ISIN and a symbol we cannot match")
     rs.add_argument("--broadcast", help='NSE broadcast time, IST, e.g. "2025-01-16 20:15:20" (only with one file)')
     rb = sub.add_parser("rebuild", help="re-parse stored raw files into the current schema version")
-    rb.add_argument("dataset", choices=["index_members"])
+    rb.add_argument("dataset", choices=["index_members", "segment_values"])
+    rb.add_argument("--symbols", help="segment_values only: comma-separated symbols, e.g. TCS,TITAN,M&MFIN")
     th = sub.add_parser("top-holdings", help="your largest holdings by money invested, and which results are loaded")
     th.add_argument("--n", type=int, default=10)
     args = p.parse_args(argv)
     lake = Lake(os.environ.get("SMT_LAKE_PATH", "data/lake"))
+    if args.cmd == "rebuild" and args.dataset == "segment_values":
+        rows = rebuild_segment_values(lake, set(args.symbols.upper().split(",")) if args.symbols else None)
+        print(f"{'symbol':8} {'period':24} {'type':4} result")
+        for sym, s_, e, ok, note in rows:
+            from smt.sources.nse_results import period_type
+            print(f"{sym:8} {str(s_) + ' to ' + str(e):24} {period_type(s_, e):4} {note}")
+        return
     if args.cmd == "rebuild":
         n = rebuild_index_members(lake)
         print(f"Re-parsed {n} stored index list file(s). Nifty 100 members now: {len(index_members(lake, 'IDX:NIFTY100'))}")

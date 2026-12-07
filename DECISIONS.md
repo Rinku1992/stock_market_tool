@@ -1028,3 +1028,55 @@ Newest at the bottom. One entry per choice, with the reason.
      all six TCS items pass the year check (and fail when swapped) needs the PDF, which is not in git. Logged: the
      check was run in the build session against data/annual_reports/TCS_FY26.pdf (pages 225 and 227) and printed for
      the owner; tests cover the same checks on a made-up page.
+
+## Business model, part 1: segments from the results filings (7 Dec 2026)
+
+- **Tags found (Part 0, latest stored file of each stock, quarter to 30 Sep 2026; printed for the owner).** The
+  segment names are in `DescriptionOfReportableSegment`; members are `ReportableSegments<n>Member`, and the same member
+  is used on every axis. Revenue: `SegmentRevenue` on ReportableSegmentsAxis. Result: `SegmentProfitLossBeforeTaxAndFinanceCosts`
+  on ReportableSegmentsFinanceCostsAxis (profit before tax and finance costs). Assets: `SegmentAssets` and liabilities:
+  `SegmentLiabilities` (instants, on ReportableSegmentAssetsAxis / ReportableSegmentLiabilitiesAxis). Inter-segment:
+  `InterSegmentRevenue` with no member (TITAN files 0; M&MFIN files it; TCS does not file it). Unallocated: TITAN files
+  a fifth member "Corporate (unallocated)" with revenue and result. Other plain lines (no member):
+  `SegmentRevenueFromOperations`, `SegmentFinanceCosts`, `OtherUnallocableExpenditureNetOffUnAllocableIncome`,
+  `SegmentProfitBeforeTax`, `NetSegmentAssets`, `NetSegmentLiabilities`. Every file has both the quarter and the year to
+  date. TCS files segment assets and liabilities as 0 for every segment and the total.
+- **New dataset `segment_values`** (contract v1), so `financials` does not change. The plain reader is untouched; a
+  separate parser (`parse_segment_values`) reads the same file. The year-to-date fix for older files is applied the same
+  way. Before and after the real rebuild, the stored financials were the same (7,128 rows, same hash, same files), and a
+  test compares the financials table of one file loaded the old way and the new way.
+- **Reload from stored raw only:** `python -m smt.data_cli rebuild segment_values [--symbols ...]` re-parses the
+  stored raw results files (no download). New loads (`data_cli results`) also store segment values.
+- **Reconciliation rule (owner's):** per period, segment revenue less the inter-segment line (if filed) must be within
+  0.5% of revenue from operations for the same period, or the period's segment rows are stored with reconciled = false
+  and are not used. Decisions inside it: (1) a member whose name says "unallocated" or "unallocable" is an unallocated
+  line, not a reportable segment: it is left out of the sum and the shares, and printed apart. Without this, TITAN would
+  fail in every period (gaps +0.6% to +2.3%); with it, it reconciles in every period (gaps +0.21% to +0.37%) except the
+  Mar 2026 file. (2) In that file the member is named "Corporate" only. The name is not guessed to be the same line, so
+  that quarter and year (gaps +0.68% and +0.63%) are not reconciled and not used: TITAN's 12 months use 3 quarters.
+  Open item for the owner. (3) All-zero assets or liabilities in a period are read as not reported (TCS), never stored
+  as zero. (4) Two members with one name (FINCABLES, Sep 2025) are kept apart as "name (member)", never added together.
+- **Analyst `business_model`** (equity research desk, code only, views neutral): latest 4 quarters with segment
+  figures, reconciled quarters only; when fewer than 4 reconcile, it uses those and says how many. Shares are of total
+  segment revenue (reportable segments only); margin = result / revenue (none for lenders); profit concentration =
+  largest result / total segment result (not computed when the total is not positive). Segments are matched across
+  quarters by name without footnote marks ("(refer note 4)", "#", "*"); the latest name is shown. TITAN's Dec 2025 and
+  Jun 2026 files say "Jewellery (refer note 4)", and M&MFIN's Sep 2025 file says "Others #". Year on year only with
+  8 quarters loaded (5 are loaded). Features: bm_top_segment_share, bm_top2_segment_share, bm_top_profit_share,
+  bm_segment_count. Evidence: one segment_values item per quarter used (the evidence auditor checks for reconciled rows
+  known by that date); with none used, the results filing. A "Business mix" block opens the key numbers on the page.
+- **Limits** (src/smt/assumptions/business_model_limits.json, v2026-12-07, "starting values, judgement not measured"):
+  largest segment above 70% of segment revenue; one segment above 80% of segment profit; any segment with a loss.
+  Lenders get the same Check lines (the owner's rule names only "no margin" for lenders), so M&MFIN shows both
+  concentration Checks.
+- **Red team RISK items on this branch (7 Dec 2026) and what was done:**
+  1. A missing unallocated figure could print as "Rs 0 crore": fixed. Each item is summed only when every used
+     quarter has it, else "not filed for <quarter>" (test added).
+  2. Profit concentration could pass 100% when a segment loses money (net total as the base): fixed. With a
+     loss-making segment, the base is the profits of the profit-making segments, and the text says so with the net
+     total beside it (tests: 480 / 600 = 80.0%; 100 against -50 gives 100.0%, not 200%).
+  3. Shares are of gross segment revenue, which includes inter-segment revenue where filed (M&MFIN: Rs 253 crore
+     over 4 quarters, about 1.1%): now stated in the text, with the amount, because the filing does not split it by
+     segment (test added).
+  4. TITAN's Mar 2026 quarter would reconcile (+0.39%) if "Corporate" were read as the unallocated line. Kept as the
+     owner's open item; until then TITAN uses 3 quarters, which are not consecutive.

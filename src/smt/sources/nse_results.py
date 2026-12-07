@@ -10,9 +10,12 @@ were rounded to crores), which matches our data contract.
 Trap in the older format: year-to-date contexts (ids starting "Four") carry the QUARTER's dates
 although the values are year-to-date. We set their start to the financial year start.
 
-Only plain (non-segment) facts are stored. Of the segment facts, only the segment NAMES are kept
-(filing_segments dataset), for the stock type router. Segment values are skipped.
+The financials dataset keeps only plain (non-segment) facts. Segment names go to filing_segments (for the stock type
+router). Segment VALUES (revenue, result, assets, liabilities per reportable segment) go to their own dataset,
+segment_values, read by parse_segment_values (7 Dec 2026); the plain reader is not changed by it.
 """
+
+import re
 
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -250,3 +253,149 @@ class NseResultsSegmentsFile(NseResultsXbrlFile):
         published = self.published_at(rf)
         return [{"instrument_id": isin, "period_end": rf.period_end, "consolidated": rf.consolidated,
                  "segment_name": name, "published_at": published, "source_ref": None} for name in rf.segments]
+
+
+# ---------------------------------------------------------------- segment values (segment_values dataset)
+
+# The tags seen in TCS, TITAN and M&MFIN files (Nov 2026 to Sep 2026 quarters, checked 7 Dec 2026). A fact with one of
+# these tags AND a segment member is one segment's value; the same tag with no member is the filed total.
+SEGMENT_TAGS = {"SegmentRevenue": "revenue", "SegmentProfitLossBeforeTaxAndFinanceCosts": "result",
+                "SegmentAssets": "assets", "SegmentLiabilities": "liabilities"}
+INTER_SEGMENT_TAG = "InterSegmentRevenue"  # no member; filed by TITAN (0) and M&MFIN
+UNALLOCATED = re.compile(r"un-?allocat|unallocable", re.I)  # a member with this name is not a reportable segment
+RECONCILE_TOLERANCE = 0.005  # segment revenue less inter-segment within 0.5% of revenue from operations
+
+
+@dataclass
+class SegmentValue:
+    segment: str
+    line_kind: str  # segment / unallocated / inter_segment
+    item: str
+    start: date | None
+    end: date
+    value: float
+
+
+def _segment_contexts(root, fy_start: date) -> dict[str, tuple[date | None, date, str | None]]:
+    """context id -> (start, end, member) for contexts with exactly one explicit member on a segment axis, or none."""
+    out = {}
+    for e in root:
+        if _local(e.tag) != "context":
+            continue
+        per = e.find(".//{*}period")
+        s, en, inst = per.find("{*}startDate"), per.find("{*}endDate"), per.find("{*}instant")
+        start = date.fromisoformat(s.text.strip()) if s is not None else None
+        end = date.fromisoformat((en if en is not None else inst).text.strip())
+        cid = e.get("id")
+        if start is not None and cid.startswith("Four") and start != fy_start:
+            start = fy_start  # older format: year-to-date context carries the quarter's dates (as for plain facts)
+        mems = [m for m in e.iter() if _local(m.tag) in ("explicitMember", "typedMember")]
+        if not mems:
+            out[cid] = (start, end, None)
+        elif len(mems) == 1 and "segment" in (mems[0].get("dimension") or "").lower():
+            out[cid] = (start, end, (mems[0].text or "").strip().rsplit(":", 1)[-1])
+    return out
+
+
+def parse_segment_values(payload: bytes) -> tuple[ResultsFile, list[SegmentValue], dict]:
+    """(the plain results file, the segment values, reconciliation per period {(start, end): (ok, note)}).
+
+    Assets or liabilities filed as 0 for every segment in a period are read as not reported (TCS files zeros there):
+    they are not stored. A missing figure is missing, never zero."""
+    rf = parse_results_xbrl(payload)
+    root = ET.fromstring(payload)
+    ctx = _segment_contexts(root, rf.fy_start)
+    names: dict[str, str] = {}
+    for e in root:
+        c = e.get("contextRef")
+        if _local(e.tag) == "DescriptionOfReportableSegment" and c in ctx and ctx[c][2] and (e.text or "").strip():
+            name = " ".join(e.text.split())
+            if names.setdefault(ctx[c][2], name) != name:
+                raise ResultsFileError(f"segment member {ctx[c][2]} has two names: {names[ctx[c][2]]!r} and {name!r}")
+    dup = {n for n in names.values() if list(names.values()).count(n) > 1}
+    names = {m: (f"{n} ({m})" if n in dup else n) for m, n in names.items()}  # two members, one name: keep both apart
+    vals: dict[tuple, SegmentValue] = {}
+    for e in root:
+        c, tag = e.get("contextRef"), _local(e.tag)
+        if c not in ctx or not e.get("unitRef") or tag not in SEGMENT_TAGS and tag != INTER_SEGMENT_TAG:
+            continue
+        start, end, member = ctx[c]
+        try:
+            v = float((e.text or "").strip())
+        except ValueError:
+            continue
+        if tag == INTER_SEGMENT_TAG:
+            if member is None:
+                sv = SegmentValue("(inter-segment)", "inter_segment", "revenue", start, end, v)
+            else:
+                continue
+        elif member is None:
+            continue  # the filed total: not stored, the reconciliation uses revenue from operations
+        else:
+            if member not in names:
+                raise ResultsFileError(f"segment member {member} has no name in the file")
+            name = names[member]
+            sv = SegmentValue(name, "unallocated" if UNALLOCATED.search(name) else "segment", SEGMENT_TAGS[tag],
+                              start, end, v)
+        key = (sv.segment, sv.item, sv.start, sv.end)
+        if key in vals and vals[key].value != v:
+            raise ResultsFileError(f"{sv.item} of {sv.segment} has two values for {start} to {end}")
+        vals[key] = sv
+    out = list(vals.values())
+    for item in ("assets", "liabilities"):  # all zero in a period = not reported
+        for end in {x.end for x in out if x.item == item}:
+            group = [x for x in out if x.item == item and x.end == end and x.line_kind != "inter_segment"]
+            if group and all(x.value == 0 for x in group):
+                out = [x for x in out if x not in group]
+    revenue = {(f.start, f.end): f.value for f in rf.facts if f.tag == "RevenueFromOperations"}
+    recon = {}
+    for per in sorted({(x.start, x.end) for x in out if x.item == "revenue"}, key=lambda k: (k[1], k[0])):
+        segs = [x.value for x in out if (x.start, x.end) == per and x.item == "revenue" and x.line_kind == "segment"]
+        inter = next((x.value for x in out if (x.start, x.end) == per and x.line_kind == "inter_segment"), None)
+        recon[per] = reconcile(sum(segs) if segs else None, inter, revenue.get(per),
+                               sum(x.value for x in out if (x.start, x.end) == per and x.item == "revenue"
+                                   and x.line_kind == "unallocated") or None)
+    return rf, out, recon
+
+
+def reconcile(seg_sum: float | None, inter: float | None, revenue: float | None,
+              unallocated: float | None = None) -> tuple[bool, str]:
+    """Sum of segment revenue, less the inter-segment line if filed, against revenue from operations (0.5%)."""
+    cr = lambda v: f"Rs {v / 1e7:,.2f} crore"  # noqa: E731
+    if seg_sum is None:
+        return False, "not reconciled: no segment revenue filed"
+    if not revenue:
+        return False, f"not reconciled: no revenue from operations filed for this period (segments {cr(seg_sum)})"
+    net = seg_sum - (inter or 0)
+    gap = net / revenue - 1
+    how = (f"segments {cr(seg_sum)}" + (f" less inter-segment {cr(inter)}" if inter is not None else
+                                         ", no inter-segment line filed") + f" = {cr(net)}; revenue from operations "
+           f"{cr(revenue)}; gap {gap:+.2%}" + (f"; unallocated line {cr(unallocated)} left out" if unallocated else ""))
+    ok = abs(gap) <= RECONCILE_TOLERANCE
+    return ok, ("reconciled: " if ok else "not reconciled: ") + how
+
+
+class NseResultsSegmentValuesFile(NseResultsXbrlFile):
+    """The same results file, read for its segment values (segment_values dataset)."""
+
+    dataset = "segment_values"
+
+    def parse(self, payload: bytes) -> list[dict]:
+        rf, vals, recon = parse_segment_values(payload)
+        isin = rf.isin or self.isin
+        if not isin:
+            raise ResultsFileError(f"the file has no ISIN for {rf.symbol}; pass it with --isin")
+        published = self.published_at(rf)
+        by_end_q = {end: r for (start, end), r in recon.items() if period_type(start, end) == "Q"}
+        rows, seen = [], set()
+        for x in vals:
+            pt = period_type(x.start, x.end)
+            ok, note = recon.get((x.start, x.end)) or by_end_q.get(x.end) or (False, "not reconciled: no revenue period")
+            row = {"instrument_id": isin, "period_end": x.end, "period_type": pt, "consolidated": rf.consolidated,
+                   "segment_name": x.segment, "line_kind": x.line_kind, "item": x.item, "value": x.value,
+                   "reconciled": ok, "check_note": note, "published_at": published, "source_ref": None}
+            key = (x.end, pt, x.segment, x.item)
+            if key not in seen:  # a quarter-one year-to-date equals the quarter: keep one
+                seen.add(key)
+                rows.append(row)
+        return rows
