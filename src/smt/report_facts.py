@@ -9,6 +9,8 @@
         --pages 225,227,228 --filed-on YYYY-MM-DD
 
 `items` asks for each listed contingent liability item with its quote; code checks and adds them (needs review).
+`oneoff` proposes a one-off item from a results filing (stored not verified, with the checks); `confirm --entry` confirms
+it only when every check passed.
 `notfound` records an owner's decision that an item stays not found, with the reason shown on the page.
 `code` stores the items found by code search alone (contingent_unquantified_matter, auditor_other_matter): no LLM.
 
@@ -28,7 +30,7 @@ import argparse
 import hashlib
 import os
 import sys
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from smt.data.adapter import ingest
@@ -57,6 +59,7 @@ def confirm(argv: list[str]) -> None:
     p = argparse.ArgumentParser(prog="smt.report_facts confirm")
     p.add_argument("row", help="SYMBOL:item:fiscal-year-end, e.g. TITAN:lease_liabilities_current:2026-03-31")
     p.add_argument("--note", required=True, help="why the row is confirmed")
+    p.add_argument("--entry", help="one_off_item only: the row's entry_ref")
     p.add_argument("--isin")
     args = p.parse_args(argv)
     try:
@@ -65,7 +68,9 @@ def confirm(argv: list[str]) -> None:
     except ValueError:
         p.error("row must be SYMBOL:item:YYYY-MM-DD")
     lake = _lake()
-    row = find_row(lake, _isin(lake, symbol, args.isin, p), item, fy)
+    row = find_row(lake, _isin(lake, symbol, args.isin, p), item, fy, args.entry)
+    if item == "one_off_item" and not (row["check_note"] or "").startswith("proposed one-off, every check passed"):
+        p.error(f"this one-off row did not pass every check, so it is not confirmed: {row['check_note']}")
     adapter = OwnerConfirmation(row, args.note)
     ingest(adapter, lake)
     new = adapter.parse(adapter.fetch())[0]
@@ -121,6 +126,41 @@ def add(argv: list[str]) -> None:
     new = adapter.parse(adapter.fetch())[0]
     print(f"Added {args.symbol.upper()} {args.item} {args.fy_end}: Rs {new['value'] / 1e7:,.2f} crore, page {args.page}, "
           f"verified True; check note: {new['check_note']}\n    quote: {new['quote']!r}")
+
+
+def one_off(argv: list[str]) -> None:
+    from smt.data.financials import load_financials
+    from smt.sources.owner_review import OwnerOneOff
+
+    p = argparse.ArgumentParser(prog="smt.report_facts oneoff")
+    p.add_argument("symbol"); p.add_argument("pdf")
+    p.add_argument("--quarter-end", type=date.fromisoformat, required=True)
+    p.add_argument("--entry", required=True, help="a short name for this row, e.g. labour-codes")
+    p.add_argument("--amount", type=float, required=True, help="crore before tax, + gain, - loss, as in the quote")
+    p.add_argument("--after-tax", type=float, help="crore after tax, only if the filing states it")
+    p.add_argument("--booked-in", required=True)
+    p.add_argument("--page", type=int, required=True); p.add_argument("--quote", required=True)
+    p.add_argument("--filed-on", type=date.fromisoformat, required=True)
+    p.add_argument("--note", default=""); p.add_argument("--isin")
+    args = p.parse_args(argv)
+    lake = _lake()
+    isin = _isin(lake, args.symbol, args.isin, p)
+    pages = pdf_pages(args.pdf)
+    if not 1 <= args.page <= len(pages):
+        p.error(f"page {args.page} is not in the PDF (1 to {len(pages)})")
+    oi = next((r["value"] / 1e7 for r in load_financials(lake, isin, args.filed_on + timedelta(days=1), consolidated=True)
+               if r["period_end"] == args.quarter_end and r["period_type"] == "Q" and r["line_item"] == "other_income"),
+              None)
+    adapter = OwnerOneOff(instrument_id=isin, quarter_end=args.quarter_end, entry_ref=args.entry, value_crore=args.amount,
+                          after_tax_crore=args.after_tax, booked_in=args.booked_in, page=args.page, quote=args.quote,
+                          page_text=pages[args.page - 1], other_income_crore=oi, filed_on=args.filed_on,
+                          pdf_file=Path(args.pdf).name, pdf_sha256=hashlib.sha256(Path(args.pdf).read_bytes()).hexdigest(),
+                          note=args.note)
+    ingest(adapter, lake)
+    new = adapter.parse(adapter.fetch())[0]
+    print(f"Proposed {args.symbol.upper()} one_off_item {args.quarter_end} [{args.entry}]: {args.amount:+,} crore before tax"
+          f", after tax {'not stated' if args.after_tax is None else f'{args.after_tax:+,} crore'}, booked in "
+          f"{args.booked_in}, page {args.page}; verified False; check note: {new['check_note']}\n    quote: {args.quote!r}")
 
 
 def not_found(argv: list[str]) -> None:
@@ -243,6 +283,8 @@ def main(argv: list[str] | None = None) -> None:
         return by_code(argv[1:])
     if argv and argv[0] == "items":
         return items(argv[1:])
+    if argv and argv[0] == "oneoff":
+        return one_off(argv[1:])
     if argv and argv[0] == "notfound":
         return not_found(argv[1:])
     p = argparse.ArgumentParser(prog="smt.report_facts")

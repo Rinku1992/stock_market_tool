@@ -34,8 +34,9 @@ def adapters_for(dataset: str) -> dict:
     if dataset != "report_facts":
         raise ValueError(f"no rebuild list for {dataset!r} yet")
     from smt.sources.annual_report import ReportFactsRecord
-    from smt.sources.owner_review import OwnerConfirmation, OwnerCorrection, OwnerEntry
-    return {c.name: c for c in (ReportFactsRecord, OwnerConfirmation, OwnerCorrection, OwnerEntry)}
+    from smt.sources.owner_review import OwnerConfirmation, OwnerCorrection, OwnerEntry, OwnerNotFound, OwnerOneOff
+    return {c.name: c for c in (ReportFactsRecord, OwnerConfirmation, OwnerCorrection, OwnerEntry, OwnerNotFound,
+                                OwnerOneOff)}
 
 
 class LLMBlocked(RuntimeError):
@@ -69,7 +70,7 @@ def _rows(lake: Lake, dataset: str, version: int, latest: bool) -> list[dict]:
         return rows
     keep: dict[tuple, dict] = {}
     for r in rows:
-        k = tuple(r[c] for c in DATASETS[dataset].key)
+        k = tuple(r.get(c) for c in DATASETS[dataset].key)
         if k not in keep or r["ingested_at"] > keep[k]["ingested_at"]:
             keep[k] = r
     return list(keep.values())
@@ -113,7 +114,7 @@ def _same(a, b) -> bool:
 def compare(old: Lake, new: Lake, dataset: str, from_version: int) -> dict:
     """Rows readers see in the old version folder vs the current one, column by column."""
     ds = DATASETS[dataset]
-    key = lambda r: tuple(r[k] for k in ds.key)
+    key = lambda r: tuple(r.get(k) for k in ds.key)  # a key column added later is empty on old rows
     a = {key(r): r for r in _rows(old, dataset, from_version, latest=True)}
     b = {key(r): r for r in _rows(new, dataset, ds.version, latest=True)}
     diffs = []
@@ -123,11 +124,12 @@ def compare(old: Lake, new: Lake, dataset: str, from_version: int) -> dict:
         elif k not in a:
             diffs.append((k, "extra in the new version", None, None))
         else:
-            for c in COMPARED:
+            # columns the old version already had are compared; columns added since must be empty
+            for c in COMPARED + tuple(c for c in ds.added_nullable if c in a[k]):
                 if not _same(a[k].get(c), b[k].get(c)):
                     diffs.append((k, c, a[k].get(c), b[k].get(c)))
             for c in ds.added_nullable:
-                if b[k].get(c) is not None:
+                if c not in a[k] and b[k].get(c) is not None:
                     diffs.append((k, f"{c} not empty", None, b[k].get(c)))
     return {"rows before": len(a), "rows after": len(b), "stored rows before (all parses)":
             len(_rows(old, dataset, from_version, latest=False)), "differences": diffs}

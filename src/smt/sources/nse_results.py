@@ -297,8 +297,22 @@ def _segment_contexts(root, fy_start: date) -> dict[str, tuple[date | None, date
     return out
 
 
-def parse_segment_values(payload: bytes) -> tuple[ResultsFile, list[SegmentValue], dict]:
+UNALLOCATED_SUFFIX = re.compile(r"^(?P<base>.+?)\s*\((?:un-?allocated|unallocable)\)\s*$", re.I)
+
+
+def unallocated_bases(names) -> frozenset[str]:
+    """Base names of members filed as "<Name> (unallocated)", e.g. "corporate" from "Corporate (unallocated)"."""
+    return frozenset(m["base"].strip().lower() for n in names if (m := UNALLOCATED_SUFFIX.match(n or "")))
+
+
+def parse_segment_values(payload: bytes, known_unallocated: frozenset[str] = frozenset()
+                         ) -> tuple[ResultsFile, list[SegmentValue], dict]:
     """(the plain results file, the segment values, reconciliation per period {(start, end): (ok, note)}).
+
+    Unallocated rule (owner's decision, 7 Dec 2026): a member is the unallocated line if its name says "unallocated"
+    (or "unallocable"), or if its name is "<Name>", the same company files "<Name> (unallocated)" in other periods
+    (known_unallocated holds those base names, lower case), and the period only reconciles within 0.5% when "<Name>"
+    is left out. Decided per period; balance sheet rows follow the quarter with the same end date.
 
     Assets or liabilities filed as 0 for every segment in a period are read as not reported (TCS files zeros there):
     they are not stored. A missing figure is missing, never zero."""
@@ -348,13 +362,37 @@ def parse_segment_values(payload: bytes) -> tuple[ResultsFile, list[SegmentValue
             if group and all(x.value == 0 for x in group):
                 out = [x for x in out if x not in group]
     revenue = {(f.start, f.end): f.value for f in rf.facts if f.tag == "RevenueFromOperations"}
-    recon = {}
-    for per in sorted({(x.start, x.end) for x in out if x.item == "revenue"}, key=lambda k: (k[1], k[0])):
+
+    def check(per):
         segs = [x.value for x in out if (x.start, x.end) == per and x.item == "revenue" and x.line_kind == "segment"]
         inter = next((x.value for x in out if (x.start, x.end) == per and x.line_kind == "inter_segment"), None)
-        recon[per] = reconcile(sum(segs) if segs else None, inter, revenue.get(per),
-                               sum(x.value for x in out if (x.start, x.end) == per and x.item == "revenue"
-                                   and x.line_kind == "unallocated") or None)
+        return reconcile(sum(segs) if segs else None, inter, revenue.get(per),
+                         sum(x.value for x in out if (x.start, x.end) == per and x.item == "revenue"
+                             and x.line_kind == "unallocated") or None)
+
+    recon, moved = {}, {}
+    for per in sorted({(x.start, x.end) for x in out if x.item == "revenue"}, key=lambda k: (k[1], k[0])):
+        recon[per] = check(per)
+        cands = [x for x in out if (x.start, x.end) == per and x.line_kind == "segment"
+                 and x.segment.strip().lower() in known_unallocated]
+        if recon[per][0] or not cands:
+            continue
+        for x in cands:
+            x.line_kind = "unallocated"
+        ok, note = check(per)
+        if not ok:  # leaving it out does not fix the sum: it stays a segment
+            for x in cands:
+                x.line_kind = "segment"
+            continue
+        names = sorted({x.segment for x in cands})
+        recon[per] = (ok, note + f"; {', '.join(repr(n) for n in names)} read as the unallocated line (filed as "
+                                 f"'<name> (unallocated)' in other periods; the period reconciles only without it)")
+        moved[per] = set(names)
+    q_moved = {end: n for (start, end), n in moved.items() if period_type(start, end) == "Q"}
+    for x in out:  # result rows share the revenue period; balance sheet rows follow the quarter
+        names = moved.get((x.start, x.end)) if x.start is not None else q_moved.get(x.end)
+        if names and x.segment in names:
+            x.line_kind = "unallocated"
     return rf, out, recon
 
 
@@ -380,8 +418,20 @@ class NseResultsSegmentValuesFile(NseResultsXbrlFile):
 
     dataset = "segment_values"
 
+    def __init__(self, path, isin: str | None = None, broadcast_ist: datetime | None = None,
+                 known_unallocated=()) -> None:
+        super().__init__(path, isin, broadcast_ist)
+        self.known_unallocated = frozenset(n.lower() for n in known_unallocated)
+
+    @property
+    def context(self) -> dict:
+        ctx = super().context
+        if self.known_unallocated:  # kept in the manifest, so a re-parse gives the same answer
+            ctx["known_unallocated"] = sorted(self.known_unallocated)
+        return ctx
+
     def parse(self, payload: bytes) -> list[dict]:
-        rf, vals, recon = parse_segment_values(payload)
+        rf, vals, recon = parse_segment_values(payload, self.known_unallocated)
         isin = rf.isin or self.isin
         if not isin:
             raise ResultsFileError(f"the file has no ISIN for {rf.symbol}; pass it with --isin")

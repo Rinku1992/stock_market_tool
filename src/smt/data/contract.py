@@ -239,6 +239,9 @@ REPORT_FACT_ITEMS = frozenset({
     # name, in value_text (value empty)
     "contingent_liabilities_total", "related_party_loans_outstanding", "related_party_purchases", "related_party_sales",
     "borrowing_costs_capitalised", "auditor_opinion", "emphasis_of_matter", "auditor_firm",
+    # v3 (7 Dec 2026): a one-off item from a results filing note, owner-entered (fiscal_year_end holds the quarter end;
+    # value = amount before tax, + gain, - loss; after_tax_value only when stated; booked_in; entry_ref per row)
+    "one_off_item",
     # found by code search, no LLM (yes|no in value_text, quote = first sentence of the matter or section)
     "contingent_unquantified_matter", "auditor_other_matter",
 })
@@ -248,7 +251,7 @@ REPORT_FACT_ITEMS = frozenset({
 # (given by the owner, never guessed). value is absolute INR, converted by code from the stated unit.
 REPORT_FACTS = Dataset(
     name="report_facts",
-    version=2,  # v2 (1 Dec 2026): value_text added for category and name items; v1 rows rebuilt from raw
+    version=3,  # v2 (1 Dec 2026): value_text added; v3 (7 Dec 2026): entry_ref, after_tax_value, booked_in (one-offs)
     fields=(
         _f("instrument_id", pa.string()),
         _f("fiscal_year_end", pa.date32()),
@@ -261,12 +264,20 @@ REPORT_FACTS = Dataset(
         _f("verified", pa.bool_()),
         _f("check_note", pa.string(), required=False),  # why a row failed the checks
         _f("value_text", pa.string(), required=False),  # v2: a category or a name as printed (value then empty)
+        # v3: several rows of one item for one date (one_off_item): entry_ref tells them apart (empty on other items)
+        _f("entry_ref", pa.string(), required=False),
+        _f("after_tax_value", pa.float64(), required=False),  # v3: one_off_item, INR, only when the filing states it
+        _f("booked_in", pa.string(), required=False),  # v3: one_off_item, the P&L line it is booked in
     ),
-    key=("instrument_id", "fiscal_year_end", "item", "published_at"),
+    key=("instrument_id", "fiscal_year_end", "item", "entry_ref", "published_at"),
     partition_by="fiscal_year_end",
     enums=(("item", REPORT_FACT_ITEMS),),
-    added_nullable=("value_text",),
+    added_nullable=("value_text", "entry_ref", "after_tax_value", "booked_in"),
 )
+# where a one_off_item is booked. Operating lines (not other income, not exceptional) give a Check: EBIT is not adjusted.
+BOOKED_IN = frozenset({"other_income", "exceptional_items", "other_expenses", "cost_of_materials", "employee_cost",
+                       "revenue"})
+NON_OPERATING_BOOKED_IN = frozenset({"other_income", "exceptional_items"})
 
 CALL_SOURCE_KINDS = frozenset({"analyst", "desk", "verdict"})
 HORIZONS = frozenset({"short", "mid", "long"})

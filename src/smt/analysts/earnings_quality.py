@@ -22,6 +22,7 @@ import json
 from pathlib import Path
 
 from smt.analysts import adjustments as adj
+from smt.analysts import one_offs as oo
 from smt.analysts.base import AnalystContext
 from smt.analysts.valuation import _base, _month_end, _no_data, _report
 from smt.router import LENDER, REAL_ESTATE
@@ -104,6 +105,20 @@ def earnings_quality(ctx: AnalystContext) -> AnalystReport:
     ratio_line("other income", "other_income", "eq_other_income_share",
                lambda x: (f"Check: other income is {_pct(x)} of profit before tax, above {_pct(lim['other_income_share'])}."
                           if x > lim["other_income_share"] else None))
+    rows, any_rows = oo.load_one_offs(ctx.lake, ctx.instrument_id, ctx.as_of)
+    mine = oo.adjust(None, rows, q, None).rows if any_rows else []
+    if mine:
+        gross = sum(abs(r["value"]) for r in mine)
+        x = share(gross, pbt)
+        if x is None:
+            parts.append("One-off items / profit before tax: not computed (profit before tax not positive or not loaded).")
+        else:
+            feats["eq_one_off_share"] = x
+            parts.append(f"One-off items {_pct(x)} of profit before tax (sum of the pre-tax amounts, either sign, "
+                         f"{oo.cr(gross)}; {', '.join(r['entry_ref'] for r in mine)}).")
+            if x > lim["one_off_share"]:
+                checks.append(f"Check: one-off items are {_pct(x)} of profit before tax, above "
+                              f"{_pct(lim['one_off_share'])}.")
     tax_now, tax0 = share(ttm(q, "tax"), pbt), share(ttm(prev_q, "tax"), pbt0)
     std = st["context"]["standard_tax_rate"]
     if tax_now is None:

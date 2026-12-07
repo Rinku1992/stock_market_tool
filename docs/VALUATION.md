@@ -44,6 +44,23 @@ never does maths. Rules here are fixed before they are run on outcomes (see DECI
 - EBIT = profit before tax and exceptional items + finance costs - other income.
 - A loss means no P/E. Negative EBITDA means EV/EBITDA is "not meaningful".
 
+## One-off items (stage B, 7 Dec 2026)
+
+- Source: report_facts item `one_off_item`, owner-entered from the notes to a results filing (quarter end, amount
+  before tax, + gain, - loss; the after-tax amount only when the filing states it; where it is booked; exact quote and
+  page). Stored as proposed (not verified); confirmed only when the quote is on the page word for word, the amount is
+  in the quote, the quote itself calls it one-time or non-recurring, and, when booked in other income, it is not
+  larger than that quarter's other income. An item the filing does not clearly call one-time or non-recurring is not
+  stored.
+- Profit before one-off items (12 months) = reported owners' profit - the after-tax one-offs in those 4 quarters.
+  When an after-tax amount is not stated: a range. One end removes the full pre-tax amount (no tax on it), the other
+  removes amount x (1 - 12-month effective tax rate); low and high are the smaller and larger profit.
+- Used for: P/E and earnings yield before one-off items (relative_valuation, next to the reported P/E); ROE before
+  one-off items (capital_returns); one-off items as a share of 12-month profit before tax (earnings_quality, sum of
+  the absolute pre-tax amounts; Check above 5%, starting value).
+- Not changed: EBIT, ROIC, EV and the reverse valuation. A one-off booked in an operating line (not other income, not
+  exceptional items) gives a Check line and EBIT is not adjusted in this step.
+
 ## Cost of capital (stage C step 1)
 
 - Inputs are entered by the owner (`python -m smt.assumptions set ...`), versioned in
@@ -103,6 +120,6 @@ Banks, insurers and holding companies get their own rules later.
 | Stage | Builds | Status |
 |---|---|---|
 | A | earnings power, capital returns, relative valuation; lender and real estate rules; split, basis and loss traps | Built 13 Nov 2026 |
-| B | accounting adjustments: clean-up of exceptional and one-off items, lease liabilities and R&D from annual reports | Leases and R&D built 20 Nov 2026 (facts extracted and reviewed for TCS, TITAN); gold on loan and R&D materiality built 20 Nov 2026; one-off items planned |
+| B | accounting adjustments: clean-up of exceptional and one-off items, lease liabilities and R&D from annual reports | Leases and R&D built 20 Nov 2026 (facts extracted and reviewed for TCS, TITAN); gold on loan and R&D materiality built 20 Nov 2026; one-off items built 7 Dec 2026 (profit, P/E, earnings yield and ROE before one-off items; EBIT not adjusted) |
 | C | reverse valuation: growth and returns the price implies; multiples against own history and peers | Step 1 built 23 Nov 2026: cost of capital (owner-entered inputs) and ROIC against it. Step 2 built 23 Nov 2026: no-growth share, implied growth (10 and 15 years), lenders' implied ROE. Multiples against history and peers planned |
 | D | value range and margin of safety; first directional views, only after a backtest | Value range built 30 Nov 2026: what-if table by growth case and WACC (lenders: lasting ROE and cost of equity), owner scenarios with margin of safety against the bear case. Directional views planned (only after a backtest) |

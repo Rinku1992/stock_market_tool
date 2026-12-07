@@ -171,6 +171,18 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
             f = FMT[fmt]
             rows.append(Row(group, label, f"{f(lo)} to {f(hi)} (base {f(b)})", basis, (low, base, high), fmt))
 
+    def add_one_off(group, label, name, fmt, basis):
+        """Only when the feature exists (a stock with no one-off rows keeps its page as it was): a value, or a range."""
+        x, lo, hi = feat(name), feat(name + "_low"), feat(name + "_high")
+        f = FMT[fmt]
+        if x is not None:
+            rows.append(Row(group, label, f(x), basis, (name,), fmt))
+        elif lo is not None and hi is not None:
+            rows.append(Row(group, label, f"{f(lo)} to {f(hi)}", basis + "; range: after-tax amount not stated",
+                            (name + "_low", name + "_high"), fmt))
+
+    oo_basis = f"{m12}, verified one-off items removed" if q_end else "verified one-off items removed"
+
     # 0. business mix (segments from the results filings; reconciled quarters only)
     bm = text.get("business_model", "")
     bm_span = _find(bm, r"latest 4 quarters to (" + _DATE + r"): \d of 4")
@@ -200,6 +212,9 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
             m12, "R&D")
     # 2. cash
     add("Cash", "Reported profit", "val_profit_ttm", "cr", m12, "reported profit")
+    own_ttm = feat("val_owners_profit_ttm")
+    add_one_off("Cash", "Owners' profit before one-off items", "ep_profit_ex_one_offs", "cr",
+                oo_basis + (f", from owners' profit {_cr(own_ttm)}" if own_ttm is not None else ""))
     add("Cash", "Core profit (before exceptional items)", "val_core_profit_ttm", "cr", m12, "core profit")
     if not lender:
         add("Cash", "Free cash flow", "val_fcf_ttm", "cr", cf_how or "", "cash flow")
@@ -219,6 +234,7 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
     # 3. returns
     if lender:
         add("Returns", "ROE", "val_roe", "pct", m12, "ROE")
+        add_one_off("Returns", "ROE before one-off items", "val_roe_ex_one_offs", "pct", oo_basis)
         add("Returns", "Return on assets", "val_roa", "pct", m12)
         add("Returns", "Credit cost", "val_credit_cost_ttm", "cr", m12, "credit cost")
         add_range("Returns", "Cost of equity", "val_cost_of_equity", "val_cost_of_equity_low", "val_cost_of_equity_high",
@@ -235,6 +251,7 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
         if realty:
             add("Returns", "EBIT excluding other income", "val_ebit_ex_oi_ttm", "cr", m12)
         add("Returns", "ROE", "val_roe", "pct", m12)
+        add_one_off("Returns", "ROE before one-off items", "val_roe_ex_one_offs", "pct", oo_basis)
         add_range("Returns", "Cost of equity", "val_cost_of_equity", "val_cost_of_equity_low", "val_cost_of_equity_high",
                   "pct", "", "cost of capital")
         add("Returns", "Cost of debt (before tax)", "val_cost_of_debt", "pct", m12, "cost of debt")
@@ -253,6 +270,7 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
         else:
             rows.append(Row("Price", "Enterprise value", missing("EV"), "", ("val_ev",)))
     add("Price", "P/E", "val_pe", "x", pe_basis or "", "owners' profit")
+    add_one_off("Price", "P/E before one-off items", "val_pe_ex_one_offs", "x", oo_basis)
     add("Price", "P/B", "val_pb", "x", f"owners' equity on {pb_date}" if pb_date else "", "owners' equity")
     if not lender:
         for name, view in (("val_ev_ebitda_incl_leases_gold", "including leases and gold on loan"),

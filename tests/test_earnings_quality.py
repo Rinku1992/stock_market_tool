@@ -22,7 +22,8 @@ def test_limits_file():
     st = load_limits()
     assert st["label"] == "starting values, judgement not measured"
     assert st["limits"] == {"exceptional_share": 0.10, "other_income_share": 0.25, "tax_rate_low": 0.18,
-                            "tax_rate_high": 0.32, "working_capital_gap": 0.10}
+                            "tax_rate_high": 0.32, "working_capital_gap": 0.10, "one_off_share": 0.05}
+    assert st["version"] == "2026-12-07"  # one_off_share added; 2026-11-26 kept in history/
 
 
 def test_ratios_by_hand(tmp_path):

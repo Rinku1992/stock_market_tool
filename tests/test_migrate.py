@@ -1,4 +1,5 @@
-"""Schema move for report_facts (v1 -> v2, value_text added): rebuild from raw, no LLM, row-by-row compare."""
+"""Schema moves for report_facts (v1 -> v2, value_text; v2 -> v3, entry_ref, after_tax_value, booked_in): rebuild from
+raw, no LLM, row-by-row compare."""
 
 from datetime import datetime, timezone
 
@@ -22,27 +23,31 @@ def _with_confirmation(tmp_path):
     return lake
 
 
-def test_report_facts_is_version_2_with_an_empty_value_text():
+V = DATASETS["report_facts"].version
+
+
+def test_report_facts_is_version_3_with_nullable_one_off_columns():
     ds = DATASETS["report_facts"]
-    assert ds.version == 2 and ds.added_nullable == ("value_text",)
-    assert ds.schema.field("value_text").nullable
+    assert ds.version == 3 and ds.added_nullable == ("value_text", "entry_ref", "after_tax_value", "booked_in")
+    assert all(ds.schema.field(c).nullable for c in ds.added_nullable)
+    assert "entry_ref" in ds.key
 
 
 def test_old_adapters_store_value_text_empty(tmp_path):
     lake = _with_confirmation(tmp_path)
-    rows = migrate._rows(lake, "report_facts", 2, latest=False)
-    assert rows and all(r["value_text"] is None for r in rows)
+    rows = migrate._rows(lake, "report_facts", V, latest=False)
+    assert rows and all(r[c] is None for r in rows for c in ("value_text", "entry_ref", "after_tax_value", "booked_in"))
 
 
 def test_rebuild_into_a_copy_is_identical_and_keeps_ingested_at(tmp_path):
     src = _with_confirmation(tmp_path / "a")
     dst = Lake(tmp_path / "b")
-    stats = migrate.rebuild(src, dst, "report_facts", 2)
+    stats = migrate.rebuild(src, dst, "report_facts", V)
     assert stats["raw files"] == 2 and stats["raw with no stored rows"] == []
-    res = migrate.compare(src, dst, "report_facts", 2)
+    res = migrate.compare(src, dst, "report_facts", V)
     assert res["rows before"] == res["rows after"] > 0 and res["differences"] == []
-    before = {r["raw_sha256"]: r["ingested_at"] for r in migrate._rows(src, "report_facts", 2, False)}
-    after = {r["raw_sha256"]: r["ingested_at"] for r in migrate._rows(dst, "report_facts", 2, False)}
+    before = {r["raw_sha256"]: r["ingested_at"] for r in migrate._rows(src, "report_facts", V, False)}
+    after = {r["raw_sha256"]: r["ingested_at"] for r in migrate._rows(dst, "report_facts", V, False)}
     assert before == after
     assert all(not p.is_relative_to(src.root) for p in dst.canonical.rglob("*.parquet"))  # nothing written in src
 
@@ -50,16 +55,16 @@ def test_rebuild_into_a_copy_is_identical_and_keeps_ingested_at(tmp_path):
 def test_a_changed_or_missing_row_is_reported(tmp_path):
     src = _with_confirmation(tmp_path / "a")
     dst = Lake(tmp_path / "b")
-    migrate.rebuild(src, dst, "report_facts", 2)
+    migrate.rebuild(src, dst, "report_facts", V)
     f = next(dst.canonical.rglob("*.parquet"))
     t = pq.read_table(f)
     rows = t.to_pylist()
     rows[0]["quote"] = (rows[0]["quote"] or "") + " changed"
     pq.write_table(t.from_pylist(rows, schema=t.schema), f)
-    res = migrate.compare(src, dst, "report_facts", 2)
+    res = migrate.compare(src, dst, "report_facts", V)
     assert any(d[1] == "quote" for d in res["differences"])
     f.unlink()
-    assert any(d[1] == "missing in the new version" for d in migrate.compare(src, dst, "report_facts", 2)["differences"])
+    assert any(d[1] == "missing in the new version" for d in migrate.compare(src, dst, "report_facts", V)["differences"])
 
 
 def test_rebuild_cannot_call_the_llm(tmp_path):
@@ -73,4 +78,22 @@ def test_rebuild_cannot_call_the_llm(tmp_path):
 def test_cli_refuses_to_write_a_version_folder_twice(tmp_path):
     src = _with_confirmation(tmp_path / "a")
     with pytest.raises(SystemExit):
-        migrate.main(["report_facts", "--from-version", "2", "--lake", str(src.root), "--into", str(src.root)])
+        migrate.main(["report_facts", "--from-version", str(V), "--lake", str(src.root), "--into", str(src.root)])
+
+
+def test_v2_rows_move_to_v3_unchanged(tmp_path):
+    """A v2 folder (rows without the v3 columns) rebuilt into v3: same rows, value_text compared, new columns empty."""
+    src = _with_confirmation(tmp_path / "a")
+    v3 = migrate._folder(src, "report_facts", V)
+    v2 = migrate._folder(src, "report_facts", 2)
+    for f in v3.rglob("*.parquet"):  # make the stored rows look like v2 ones: drop the v3 columns
+        t = pq.read_table(f)
+        t = t.drop([c for c in ("entry_ref", "after_tax_value", "booked_in") if c in t.column_names])
+        out = v2 / f.relative_to(v3)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        pq.write_table(t, out)
+        f.unlink()
+    dst = Lake(tmp_path / "b")
+    migrate.rebuild(src, dst, "report_facts", 2)
+    res = migrate.compare(src, dst, "report_facts", 2)
+    assert res["rows before"] == res["rows after"] > 0 and res["differences"] == []

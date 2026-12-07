@@ -292,7 +292,8 @@ def test_lender_path_has_no_margin(tmp_path):
     assert "Financing Rs 3,600 crore (90.0%), result Rs 800 crore; Others Rs 400 crore (10.0%), result Rs 80 crore." \
         in r.finding
     assert "margin" not in r.finding.split("Segments, largest first:")[1].split(".")[0]
-    assert "Lender: no segment margin is shown." in r.finding
+    assert "Lender: no segment margin and no concentration Check lines" in r.finding
+    assert "Check: the largest segment" not in r.finding and "Check: one segment" not in r.finding  # 90% share, no Check
     assert feats["bm_top_segment_share"] == pytest.approx(0.90)
 
 
@@ -360,3 +361,63 @@ def test_inter_segment_noted_on_the_shares(tmp_path):
     assert ("Total segment revenue Rs 4,200 crore over 12 months; shares are of this total (before taking off "
             "inter-segment revenue of Rs 200 crore, which is not split by segment).") in r.finding
     assert feats["bm_top_segment_share"] == pytest.approx(2800 / 4200)
+
+
+# ---------------------------------------------------------------- unallocated rule across periods (7 Dec 2026)
+
+from smt.sources.nse_results import unallocated_bases  # noqa: E402
+
+
+def test_name_filed_as_unallocated_elsewhere_is_unallocated_when_it_fixes_the_sum():
+    segs = SEGS + [("Corporate", 40, 35)]  # 1,040 with it, 1,000 without; revenue 1,000
+    known = unallocated_bases(["Corporate (unallocated)", "Alpha"])
+    assert known == {"corporate"}
+    _, vals, recon = parse_segment_values(filing("2026-09-30", 1000, segs, assets=[10, 5, 1, 7]), known)
+    ok, note = recon[(date(2026, 7, 1), date(2026, 9, 30))]
+    assert ok and "'Corporate' read as the unallocated line" in note
+    assert {v.line_kind for v in vals if v.segment == "Corporate"} == {"unallocated"}  # revenue, result and assets
+    # without the other periods' name, the same file does not reconcile (+4.0%)
+    assert not parse_segment_values(filing("2026-09-30", 1000, segs))[2][(date(2026, 7, 1), date(2026, 9, 30))][0]
+
+
+def test_corporate_stays_a_segment_when_leaving_it_out_does_not_fix_the_sum():
+    known = frozenset({"corporate"})
+    # reconciles with it (revenue 1,040): leaving it out is not needed, so it stays a segment
+    _, vals, recon = parse_segment_values(filing("2026-09-30", 1040, SEGS + [("Corporate", 40, 35)]), known)
+    assert recon[(date(2026, 7, 1), date(2026, 9, 30))][0]
+    assert {v.line_kind for v in vals if v.segment == "Corporate"} == {"segment"}
+    # fails both ways (revenue 900: 1,040 is +15.6%, 1,000 is +11.1%): stays a segment, period not reconciled
+    _, vals, recon = parse_segment_values(filing("2026-09-30", 900, SEGS + [("Corporate", 40, 35)]), known)
+    assert not recon[(date(2026, 7, 1), date(2026, 9, 30))][0]
+    assert {v.line_kind for v in vals if v.segment == "Corporate"} == {"segment"}
+
+
+def test_rebuild_uses_names_from_the_other_periods(tmp_path):
+    from smt.data_cli import rebuild_segment_values
+    lake = Lake(tmp_path / "lake")
+    for k, x in enumerate([filing("2026-06-30", 1000, SEGS + [("Corporate (unallocated)", 40, 35)]),
+                           filing("2026-09-30", 1000, SEGS + [("Corporate", 40, 35)])]):
+        f = tmp_path / f"r{k}.xml"
+        f.write_bytes(x)
+        ingest(NseResultsXbrlFile(f), lake)
+    out = rebuild_segment_values(lake)
+    assert [ok for *_, ok, _ in out] == [True, True]
+    kinds = lake.query(f"SELECT DISTINCT line_kind FROM {lake.read_sql('segment_values')} WHERE segment_name = 'Corporate'")
+    assert kinds == [("unallocated",)]
+
+
+def test_unallocated_line_under_two_names_is_one_line(tmp_path):
+    files = [filing(q, 1000, SEGS + [("Corporate (unallocated)", 40, 35)]) for q in FOUR[:3]] + \
+        [filing("2026-09-30", 1000, SEGS + [("Corporate", 40, 35)])]
+    lake = Lake(tmp_path / "lake")
+    for k, x in enumerate(files):
+        f = tmp_path / f"u{k}.xml"
+        f.write_bytes(x)
+        ingest(NseResultsXbrlFile(f), lake)
+    from smt.data_cli import rebuild_segment_values
+    rebuild_segment_values(lake)
+    store = FeatureStore()
+    r = business_model(AnalystContext(symbol="TESTCO", as_of=AS_OF, store=store, lake=lake, instrument_id=ISIN))
+    assert "4 of 4 reconciled and used" in r.finding
+    assert "Unallocated line 'Corporate' (left out of the shares): revenue Rs 160 crore, result Rs 140 crore." in r.finding
+    assert r.finding.count("Unallocated line") == 1
