@@ -140,6 +140,12 @@ def _evidence_ok(lake, e, iid: str, as_of: date) -> str | None:
         n = lake.query(f"SELECT count(*) FROM {lake.read_sql('financials')} WHERE instrument_id = ? AND period_end = ? "
                        "AND published_at <= ?", [parts[1], date.fromisoformat(parts[2]), _close_utc(as_of)])[0][0]
         return None if n else f"{e.ref}: no such filing known by {as_of}"
+    if parts[0] == "segment_values" and len(parts) == 3:
+        if not lake.has("segment_values"):
+            return f"{e.ref}: no segment values in the lake"
+        n = lake.query(f"SELECT count(*) FROM {lake.read_sql('segment_values')} WHERE instrument_id = ? AND period_end = ? "
+                       "AND reconciled AND published_at <= ?", [parts[1], date.fromisoformat(parts[2]), _close_utc(as_of)])[0][0]
+        return None if n else f"{e.ref}: no reconciled segment figures known by {as_of}"
     if parts[0] == "prices_daily" and len(parts) == 2:
         if not lake.has("prices_daily"):
             return f"{e.ref}: no prices in the lake"

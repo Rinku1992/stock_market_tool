@@ -31,7 +31,7 @@ REPORTS_DIR = Path(__file__).resolve().parents[2] / "reports"
 NA = "not available"
 BANNED = re.compile(r"\bbuy\b|\bsell\b|\btarget|\bfair value\b|\brecommend", re.I)
 FOOTER = "Facts and views from code. Not investment advice. Weights version {}."
-GROUPS = ["Clean numbers", "Cash", "Returns", "Price", "What the price assumes", "Value range",
+GROUPS = ["Business mix", "Clean numbers", "Cash", "Returns", "Price", "What the price assumes", "Value range",
           "Governance and forensic"]
 INTRO = {"Value range": WHATIF_HEAD}
 # sentences of the reverse valuation text copied under the value range block (text only, no maths)
@@ -63,6 +63,7 @@ FMT = {
     "pts": lambda v: f"{v * 100:+.1f} points",
     "days": lambda v: f"{v:.0f} days",
     "rs": lambda v: f"Rs {v:,.0f}",
+    "n": lambda v: f"{v:.0f}",
 }
 
 
@@ -94,6 +95,22 @@ class Page:
     data: list[tuple[str, str, str, str]] = field(default_factory=list)  # freshness table: dataset, detail, status, reason
     position: list[tuple[str, str]] = field(default_factory=list)  # portfolio desk findings, only when held
     tables: dict[str, list] = field(default_factory=dict)  # group -> [(header, rows)] read from analyst text
+
+
+_SEG = re.compile(r"(?P<name>.+?) (?P<rev>Rs [\d,]+ crore)(?: \((?P<share>[\d.]+%)\))?, result (?P<res>Rs -?[\d,]+ crore|"
+                  r"not filed)(?:, margin (?P<margin>-?[\d.]+%))?$")
+
+
+def segment_table(text: str) -> list[tuple[list[str], list[list[str]]]]:
+    """The segment list read back out of the business_model text (display only, no maths)."""
+    m = re.search(r"Segments, largest first: (.+?)\.(?= [A-Z]|$)", text or "")
+    if not m:
+        return []
+    rows = []
+    for e in m.group(1).split("; "):
+        x = _SEG.match(e)
+        rows.append([x["name"], x["rev"], x["share"] or "-", x["res"], x["margin"] or "-"] if x else [e, "-", "-", "-", "-"])
+    return [(["Segment", "Revenue", "Share", "Result", "Margin"], rows)]
 
 
 # ---------------------------------------------------------------- building the page from one run
@@ -153,6 +170,22 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
         else:
             f = FMT[fmt]
             rows.append(Row(group, label, f"{f(lo)} to {f(hi)} (base {f(b)})", basis, (low, base, high), fmt))
+
+    # 0. business mix (segments from the results filings; reconciled quarters only)
+    bm = text.get("business_model", "")
+    bm_span = _find(bm, r"latest 4 quarters to (" + _DATE + r"): \d of 4")
+    bm_used = _find(bm, r": (\d) of 4 reconciled and used")
+    bm_basis = (f"{bm_used} of 4 quarters to {bm_span}, reconciled" if bm_used and bm_span else "")
+    add("Business mix", "Reportable segments", "bm_segment_count", "n", bm_basis, "segments")
+    add("Business mix", "Largest segment, share of segment revenue", "bm_top_segment_share", "pct", bm_basis, "segments")
+    add("Business mix", "Top two segments, share of segment revenue", "bm_top2_segment_share", "pct", bm_basis,
+        "segments")
+    add("Business mix", "Largest profit contributor, share of segment result", "bm_top_profit_share", "pct", bm_basis,
+        "segments")
+    bm_notes = []
+    for x in re.findall(r"(?:Not computed|Figures cover|Lender: no segment margin|Unallocated line|Year on year "
+                        r"by segment)[^.]*(?:\.\d[^.]*)*\.", bm):
+        bm_notes.append(x)
 
     # 1. clean numbers
     if not lender:
@@ -290,7 +323,7 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
         rows.append(Row(G, label, m.group(1), ", ".join(x for x in (fn_basis, page, "quote under Checks" if quoted else "")
                                                          if x), ()))
 
-    notes = {}
+    notes = {"Business mix": bm_notes} if bm_notes else {}
     rd_line = next((s for s in re.split(r"(?<=\.) (?=[A-Z])", cr) if "R&D" in s and "not material" in s), None)
     if rd_line:
         notes["Clean numbers"] = [rd_line]
@@ -306,7 +339,7 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
     vr = [x for x in re.split(r"(?<=\.) (?=[A-Z])", rvt) if x.startswith(VR_NOTES)]
     if vr:
         notes.setdefault("Value range", []).extend(dict.fromkeys(vr))
-    tables = {"Value range": whatif_tables(rvt)}
+    tables = {"Value range": whatif_tables(rvt), "Business mix": segment_table(bm)}
 
     header = [("Symbol", state["symbol"]), ("Stock type", st), ("As of", str(as_of)),
               ("Latest price", f"Rs {px.group(1)} on {px.group(2)}" if px else missing("price")),

@@ -203,6 +203,32 @@ FILING_SEGMENTS = Dataset(
     partition_by="period_end",
 )
 
+# Segment values from results filings (7 Dec 2026): one row per segment, item and period. A new dataset, so the stored
+# financials do not change. line_kind: a reportable segment, an unallocated line (a member named "unallocated" or
+# "unallocable") or the inter-segment line. reconciled: the period's segment revenue (less inter-segment) is within 0.5%
+# of revenue from operations; check_note gives the figures either way.
+SEGMENT_ITEMS = frozenset({"revenue", "result", "assets", "liabilities"})
+SEGMENT_LINE_KINDS = frozenset({"segment", "unallocated", "inter_segment"})
+SEGMENT_VALUES = Dataset(
+    name="segment_values",
+    version=1,
+    fields=(
+        _f("instrument_id", pa.string()),
+        _f("period_end", pa.date32()),
+        _f("period_type", pa.string()),
+        _f("consolidated", pa.bool_()),
+        _f("segment_name", pa.string()),
+        _f("line_kind", pa.string()),
+        _f("item", pa.string()),
+        _f("value", pa.float64()),  # INR, absolute
+        _f("reconciled", pa.bool_()),
+        _f("check_note", pa.string(), required=False),
+    ),
+    key=("instrument_id", "period_end", "period_type", "consolidated", "segment_name", "item", "published_at"),
+    partition_by="period_end",
+    enums=(("period_type", PERIOD_TYPES), ("item", SEGMENT_ITEMS), ("line_kind", SEGMENT_LINE_KINDS)),
+)
+
 REPORT_FACT_ITEMS = frozenset({
     "rnd_expenditure", "lease_liabilities_current", "lease_liabilities_noncurrent", "interest_on_lease_liabilities",
     "depreciation_right_of_use", "share_based_payment_expense",
@@ -288,5 +314,5 @@ THESES = Dataset(
 DATASETS: dict[str, Dataset] = {
     d.name: d
     for d in (INSTRUMENTS, PRICES_DAILY, CORPORATE_ACTIONS, FINANCIALS, SHAREHOLDING, INDEX_MEMBERS, HOLDINGS, DOCUMENTS, CALLS,
-              FILING_SEGMENTS, REPORT_FACTS, THESES)
+              FILING_SEGMENTS, SEGMENT_VALUES, REPORT_FACTS, THESES)
 }
