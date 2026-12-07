@@ -752,17 +752,6 @@ def extract_forensic(llm, pdf_path: str | Path, symbol: str, instrument_id: str,
 
 ITEMS_SYSTEM = ("You copy figures from annual report pages with exact quotes. You never calculate, add up or convert "
                 "numbers, and you never give a total. Answer with JSON only.")
-_YEAR_PAIR = re.compile(r"\d[\d,]*(?:\.\d+)?\s*crores?\s+and\s+[^\d\s]{0,2}\s*\d[\d,]*(?:\.\d+)?\s*crores?\s+as\s+at", re.I)
-
-
-def amount_lines(text: str) -> list[str]:
-    """Lines of a note that carry an amount (currency sign, or a number with crore / lakh / million)."""
-    return [ln.strip() for ln in text.splitlines() if _AMOUNT.search(ln)]
-
-
-def year_pair_statements(text: str) -> int:
-    """Statements of the form "X crore and Y crore as at <date> and <date>" (one amount per year)."""
-    return len(_YEAR_PAIR.findall(re.sub(r"\s+", " ", text)))
 
 
 def build_items_prompt(company: str, years: list[date], pages: dict[int, str]) -> str:
@@ -792,8 +781,9 @@ Answer with this JSON only:
 def extract_contingent_items(llm, pdf_path: str | Path, symbol: str, instrument_id: str, fiscal_year_end: date,
                              filed_on: date | None, page_numbers: list[int], note_text: str,
                              pages: list[str] | None = None) -> Extraction:
-    """One call: the listed contingent liability items with quotes. Code adds them later (fact_rows); the counts of
-    amount lines and year-pair statements in the note are kept for the count check."""
+    """One call: the listed contingent liability items with quotes. Code checks each one and adds them later
+    (fact_rows). note_text is kept for the caller's signature; no count rule is applied (owner's decision, 7 Dec 2026:
+    items can sit in two notes, so an item count cannot match a note's amount lines)."""
     pdf_path = Path(pdf_path)
     pages = pages if pages is not None else pdf_pages(pdf_path)
     years = [fiscal_year_end, fiscal_year_end.replace(year=fiscal_year_end.year - 1)]
@@ -803,8 +793,7 @@ def extract_contingent_items(llm, pdf_path: str | Path, symbol: str, instrument_
     text = llm.complete(task=TASK, system=ITEMS_SYSTEM, prompt=build_items_prompt(symbol, years, sent),
                         max_tokens=FORENSIC_MAX_OUTPUT_TOKENS)
     ex.calls.append({"items": ["contingent_liabilities_total"], "pages": {str(k): v for k, v in sent.items()},
-                     "response": text, "kind": "sum_items", "amount_lines": len(amount_lines(note_text)),
-                     "year_pairs": year_pair_statements(note_text)})
+                     "response": text, "kind": "sum_items"})
     return ex
 
 
@@ -835,7 +824,8 @@ def item_year_check(clean: dict, page_text: str, printed) -> str | None:
 
 def sum_item_rows(ex: Extraction, call: dict, years: list[date]) -> tuple[list[dict], list[dict]]:
     """(total rows per year, checked items). A total is only given for a year whose items all pass the checks; it
-    stays "needs review", and the count check compares the item count with the note's amount lines."""
+    stays "needs review" until the owner confirms it. Checks per item: quote on the page word for word, number in the
+    quote, and the year (item_year_check). No count rule (owner's decision, 7 Dec 2026)."""
     sent = {int(k): v for k, v in call["pages"].items()}
     try:
         raw = parse_response(call["response"]).get("items") or []
@@ -857,16 +847,14 @@ def sum_item_rows(ex: Extraction, call: dict, years: list[date]) -> tuple[list[d
         failed = [i for i in mine if i["why"] and not i["why"].startswith("needs review")]
         if err or not mine:
             continue
-        n, lines, pairs = len(mine), call.get("amount_lines"), call.get("year_pairs")
+        n = len(mine)
         listing = "; ".join(f"{i['label'] or '?'} {i['value'] / 1e7:,.0f} crore (page {i['page']})" if i["value"]
                             is not None and not (i["why"] or "").startswith("year check") else f"{i['label'] or '?'}: {i['why']}" for i in mine)
-        count = (f"count check: {n} items against {lines} amount lines in the note "
-                 f"({'equal' if n == lines else 'NOT equal'}); {pairs} year-pair amount statements")
         if failed:
-            note = f"items failed a check, no total: {listing}; {count}"
+            note = f"items failed a check, no total: {listing}"
             value = None
         else:
-            note = f"needs review: {SUM_NOTE.format(n=n)}: {listing}; {count}"
+            note = f"needs review: {SUM_NOTE.format(n=n)}: {listing}"
             value = sum(i["value"] for i in mine)
         rows.append({"instrument_id": ex.instrument_id, "extractor": ex.extractor,
                      "published_at": published_at_for(ex.filed_on) if ex.filed_on else None,

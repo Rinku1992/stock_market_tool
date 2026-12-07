@@ -143,6 +143,12 @@ def forensic_notes(ctx: AnalystContext) -> AnalystReport:
 
     def not_found(item, name):
         pending = facts.get((item, fy))
+        note = (pending or {}).get("check_note") or ""
+        if (pending and pending["extractor"] == "owner" and pending["value"] is None and not pending["value_text"]
+                and note.startswith("not found: ")):
+            parts.append(f"{name}: {note}.")  # the owner's decision with its reason, e.g. "the note prints no total"
+            gaps.append(f"{item.replace('_', ' ')}: {note}")
+            return
         parts.append(f"{name}: {NOT_FOUND}.")
         waiting = pending and not verified(pending) and (pending["value"] is not None or pending["value_text"])
         gaps.append(f"{item.replace('_', ' ')}: {NOT_FOUND}" + ("; a row waits for the owner's review" if waiting else ""))

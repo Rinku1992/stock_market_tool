@@ -45,6 +45,21 @@ def test_register_ships_empty():
         SiteGuard(today=lambda: TODAY).before_fetch(URL)
 
 
+@pytest.mark.parametrize("url", ["https://www.nseindia.com/api/corporate-announcements",
+                                 "https://www.bseindia.com/corporates/ann.html",
+                                 "https://www.tcs.com/investor-relations", "https://www.crisil.com/ratings"])
+def test_official_sites_need_an_entry_too(url):
+    """Owner's decision, 7 Dec 2026: official sites are not exempt; nseindia.com stays hand-download only."""
+    with pytest.raises(SiteBlocked, match="not in the site register"):
+        SiteGuard(today=lambda: TODAY).before_fetch(url)
+
+
+def test_only_kite_is_exempt_and_the_docs_say_so():
+    doc = sg.__doc__
+    assert "official sites included" in doc and "nseindia.com stays hand-download only" in doc
+    assert "Kite" in doc and "downloads by hand" in doc
+
+
 def test_no_entry_is_refused():
     with pytest.raises(SiteBlocked, match="other.org: not in the site register"):
         guard(entry()).before_fetch("https://other.org/x")
@@ -112,9 +127,11 @@ def _calls(tree) -> set[str]:
 
 def test_every_http_client_goes_through_the_guard():
     """A module that fetches over HTTP must really CALL before_fetch and check_response (a comment does not count),
-    unless it is a paid licensed API (Kite). curl or wget through a shell are refused outright."""
+    official sites included, unless it is a paid licensed API (Kite). curl or wget through a shell are refused outright."""
     import ast
     src = Path(sg.__file__).resolve().parents[1]
+    # The ONLY exemptions (owner's decision, 7 Dec 2026): paid licensed APIs and hand-downloaded files. Official sites
+    # (NSE, BSE, company sites, rating agencies) are NOT exempt: never add one here.
     exempt = {"sources/kite.py": "paid licensed API (rule 3), not web scraping", "sources/site_guard.py": "the guard"}
     http = re.compile(r"^\s*(import|from)\s+(httpx|requests|aiohttp|urllib3|http\.client|urllib\.request|urllib\s+import\s+"
                       r"request|pycurl|scrapy|selenium|playwright)\b", re.M)

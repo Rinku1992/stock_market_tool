@@ -8,7 +8,8 @@
     SMT_LLM_DRY_RUN=1 python -m smt.report_facts items TCS data/annual_reports/TCS_FY26.pdf --fy-end 2026-03-31 \
         --pages 225,227,228 --filed-on YYYY-MM-DD
 
-`items` asks for each listed contingent liability item with its quote; code adds them (needs review, count check).
+`items` asks for each listed contingent liability item with its quote; code checks and adds them (needs review).
+`notfound` records an owner's decision that an item stays not found, with the reason shown on the page.
 `code` stores the items found by code search alone (contingent_unquantified_matter, auditor_other_matter): no LLM.
 
 --filed-on is the date the annual report was filed (it becomes published_at). It is needed to store
@@ -122,8 +123,35 @@ def add(argv: list[str]) -> None:
           f"verified True; check note: {new['check_note']}\n    quote: {new['quote']!r}")
 
 
+def not_found(argv: list[str]) -> None:
+    from smt.sources.owner_review import OwnerNotFound
+
+    p = argparse.ArgumentParser(prog="smt.report_facts notfound")
+    p.add_argument("row", help="SYMBOL:item:fiscal-year-end")
+    p.add_argument("--reason", required=True, help="shown on the page as 'not found: <reason>'")
+    p.add_argument("--note", required=True, help="the owner's decision, for the record")
+    p.add_argument("--isin")
+    args = p.parse_args(argv)
+    try:
+        symbol, item, fy = args.row.split(":")
+        fy = date.fromisoformat(fy)
+    except ValueError:
+        p.error("row must be SYMBOL:item:YYYY-MM-DD")
+    lake = _lake()
+    isin = _isin(lake, symbol, args.isin, p)
+    try:
+        was = find_row(lake, isin, item, fy)
+    except LookupError:
+        was = None
+    adapter = OwnerNotFound(isin, item, fy, args.reason, args.note, was=was)
+    ingest(adapter, lake)
+    new = adapter.parse(adapter.fetch())[0]
+    print(f"Recorded {symbol.upper()} {item} {fy}: value None, verified {new['verified']}; check note: "
+          f"{new['check_note']}")
+
+
 def items(argv: list[str]) -> None:
-    from smt.sources.annual_report import amount_lines, contingent_note, extract_contingent_items, sum_item_rows
+    from smt.sources.annual_report import contingent_note, extract_contingent_items, sum_item_rows
 
     p = argparse.ArgumentParser(prog="smt.report_facts items")
     p.add_argument("symbol"); p.add_argument("pdf")
@@ -142,8 +170,7 @@ def items(argv: list[str]) -> None:
     if note is None:
         p.error("no contingent liabilities note found in the consolidated statements")
     num, text, spans = note
-    print(f"{args.symbol.upper()}: contingent liabilities note {num}, pages {spans[0][0]} to {spans[-1][0]}; "
-          f"amount lines in the note: {len(amount_lines(text))}")
+    print(f"{args.symbol.upper()}: contingent liabilities note {num}, pages {spans[0][0]} to {spans[-1][0]}")
     ex = extract_contingent_items(llm, args.pdf, args.symbol.upper(), isin, args.fy_end, args.filed_on,
                                   [int(x) for x in args.pages.split(",")], text, pages=pages)
     if llm.dry_run:
@@ -216,6 +243,8 @@ def main(argv: list[str] | None = None) -> None:
         return by_code(argv[1:])
     if argv and argv[0] == "items":
         return items(argv[1:])
+    if argv and argv[0] == "notfound":
+        return not_found(argv[1:])
     p = argparse.ArgumentParser(prog="smt.report_facts")
     p.add_argument("symbol")
     p.add_argument("pdf")

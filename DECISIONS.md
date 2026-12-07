@@ -993,3 +993,38 @@ Newest at the bottom. One entry per choice, with the reason.
   4. An item worth exactly 0 was listed without its value: fixed (`is not None`).
   The red team also found that the year-pair pattern could let the rupee letter "H" swallow a digit ("H248" read as
   48). It was caught by the new test and fixed in both patterns.
+
+## Owner's decisions: TCS contingent total, site register scope, TITAN related parties (7 Dec 2026)
+
+- **TCS contingent liabilities (owner's decision).** Use all three items. `contingent_liabilities_total` for TCS is the
+  code sum: Rs 2,330 crore (2026-03-31) and Rs 2,511 crore (2025-03-31), confirmed with the note "code sum of 3 listed
+  items (direct tax, note 17; indirect tax and other claims, note 20); no printed total; excludes Rs 318 crore
+  indemnified, capital commitments and the CSC case already provided for". The count rule (items = amount lines in
+  the note) is dropped: it cannot hold when items sit in two notes. Removed from `sum_item_rows`,
+  `extract_contingent_items` and the `items` command (`amount_lines` and `year_pair_statements` deleted with their
+  test). Kept: quote on the page word for word, number in the quote, and the year check. Before the confirm, the
+  rows were rebuilt from the cached answer (0 tokens) and all six items passed all three checks (each one also fails
+  when its year is swapped). This settles the open item from 4 Dec (red team RISK 3).
+- **Site register covers every web fetch (owner's decision).** Official sites (NSE, BSE, company sites, rating
+  agencies) need a register entry like any other site. The only exemptions are paid licensed APIs (Kite) and files
+  the owner downloads by hand. nseindia.com stays hand-download only (no entry, so code may not fetch it). The
+  site_guard docstring, the register's note and the test say this; a test checks that NSE, BSE, a company site and
+  a rating agency are refused while the register is empty. No site was added. This settles the open item from
+  4 Dec (red team RISK 3 of the scraping branch).
+- **TITAN related parties (owner's decision): leave as not found.** New command `python -m smt.report_facts notfound
+  SYMBOL:item:fy --reason ... --note ...` (adapter `OwnerNotFound`) appends a row with no value, verified false,
+  check_note "not found: <reason>", extractor "owner", published_at the time of the decision, and the old check note
+  in source_ref. It refuses to cover a row that has a value or is verified. The analyst prints the reason only for
+  such owner rows (code-found rows keep "not found in the annual report facts"), so the page shows "not found: the
+  note prints no total" for TITAN related-party purchases, sales and loans outstanding (FY26).
+- **Open item (owner's decision to log):** TITAN related parties have no printed total (note 34, p444 to 449: columns
+  Relationship | FY26 | FY25, no total column or row; no loans balance). Revisit if the owner later allows a code sum
+  of the listed parties, as was done for the TCS contingent items.
+- **Red team RISK items on this branch (7 Dec 2026) and what was done:**
+  1. The `notfound` CLI had no test of the path that writes to the lake: fixed. A new test runs
+     `main(["notfound", ...])`, reads the row back, re-runs the LLM checks (reparse) and checks the decision survives,
+     the point-in-time view before the decision, and that a row with a value is refused.
+  2. The lake rows written from the CLI (TCS confirms, TITAN not found) are not covered by tests, and the claim that
+     all six TCS items pass the year check (and fail when swapped) needs the PDF, which is not in git. Logged: the
+     check was run in the build session against data/annual_reports/TCS_FY26.pdf (pages 225 and 227) and printed for
+     the owner; tests cover the same checks on a made-up page.

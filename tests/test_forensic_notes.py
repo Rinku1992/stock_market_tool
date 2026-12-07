@@ -313,8 +313,7 @@ def test_page_never_reads_not_found_as_no(build):
 
 # ---------------------------------------------------------------- a total added by code from listed items
 
-from smt.sources.annual_report import (Extraction, amount_lines, extract_contingent_items, sum_item_rows,  # noqa: E402
-                                       year_pair_statements)
+from smt.sources.annual_report import Extraction, extract_contingent_items, sum_item_rows  # noqa: E402
 
 ITEM_PAGE = ("Contingencies (H crore)\n Indirect tax matters\n The Company has demands amounting to H1,446 crore and\n"
              "H1,190 crore as at March 31, 2026 and 2025, respectively.\n Other claims\n Claims aggregating H301 crore and "
@@ -325,11 +324,11 @@ def item(label, fy, value, quote, page=7):
     return {"label": label, "fiscal_year_end": fy, "value": value, "unit": "crore", "page": page, "quote": quote}
 
 
-def items_ex(items, lines=4):
+def items_ex(items):
     import json
     ex = Extraction("TEST", ISIN, "x.pdf", "ab" * 32, FY, date(2026, 5, 15), "fake")
     ex.calls.append({"items": ["contingent_liabilities_total"], "pages": {"7": ITEM_PAGE}, "kind": "sum_items",
-                     "response": json.dumps({"items": items}), "amount_lines": lines, "year_pairs": 2})
+                     "response": json.dumps({"items": items})})
     return ex
 
 
@@ -339,22 +338,13 @@ GOOD = [item("Indirect tax matters", "2026-03-31", 1446, "demands amounting to H
         item("Other claims", "2025-03-31", 248, "Claims aggregating H301 crore and H248 crore")]
 
 
-def test_amount_lines_and_year_pairs_by_code():
-    assert len(amount_lines(ITEM_PAGE)) == 3 and year_pair_statements(ITEM_PAGE) == 2
-
-
 def test_code_adds_the_listed_items_and_keeps_the_list():
-    rows = {r["fiscal_year_end"]: r for r in fact_rows(items_ex(GOOD, lines=2))}
+    rows = {r["fiscal_year_end"]: r for r in fact_rows(items_ex(GOOD))}
     r26, r25 = rows[FY], rows[date(2025, 3, 31)]
     assert r26["value"] == pytest.approx(1747 * 1e7) and r25["value"] == pytest.approx(1438 * 1e7)  # 1,446 + 301; 1,190 + 248
     assert r26["verified"] is False and r26["quote"] is None
     assert r26["check_note"].startswith("needs review: sum of 2 listed items, added by code: Indirect tax matters 1,446")
-    assert "count check: 2 items against 2 amount lines in the note (equal)" in r26["check_note"]
-
-
-def test_count_mismatch_is_shown():
-    r = next(r for r in fact_rows(items_ex(GOOD, lines=3)) if r["fiscal_year_end"] == FY)
-    assert "2 items against 3 amount lines in the note (NOT equal)" in r["check_note"]
+    assert "count check" not in r26["check_note"]  # no count rule (owner's decision, 7 Dec 2026)
 
 
 def test_a_failed_item_gives_no_total():
@@ -368,7 +358,7 @@ def test_items_dry_run_makes_no_call(monkeypatch, tmp_path):
     monkeypatch.setenv("SMT_LLM_DRY_RUN", "1")
     llm = FakeLLM(FeatureStore(), {"report_facts": "{}"})
     ex = extract_contingent_items(llm, tmp_path / "none.pdf", "TEST", ISIN, FY, None, [1], ITEM_PAGE, pages=[ITEM_PAGE])
-    assert llm.sent == 0 and llm.run_tokens == 0 and ex.calls[0]["amount_lines"] == 3
+    assert llm.sent == 0 and llm.run_tokens == 0 and "amount_lines" not in ex.calls[0]
     rows, items_checked = sum_item_rows(ex, ex.calls[0], [FY])
     assert rows == [] and items_checked == []
 
@@ -386,3 +376,35 @@ def test_analyst_marks_a_code_sum(build):
                "by code: a; b; c", verified=True)
     _, r = run(build, [row] + AUDIT_ROWS)
     assert "Contingent liabilities Rs 520 crore (code sum of listed items, no printed total) (page 1" in r.finding
+
+
+# ---------------------------------------------------------------- owner's decision: an item stays not found
+
+from datetime import datetime, timezone  # noqa: E402
+
+from smt.sources.owner_review import OwnerNotFound  # noqa: E402
+
+NO_TOTAL = "not found: the note prints no total"
+
+
+def test_owner_not_found_row_keeps_no_value():
+    a = OwnerNotFound(ISIN, "related_party_purchases", FY, "the note prints no total", "owner, 7 Dec 2026",
+                      was={"check_note": "not found on the pages sent", "value": None, "verified": False},
+                      decided_at=datetime(2026, 12, 7, tzinfo=timezone.utc))
+    (r,) = a.parse(a.fetch())
+    assert r["value"] is None and r["value_text"] is None and r["verified"] is False and r["check_note"] == NO_TOTAL
+    assert r["source_ref"] == "owner's decision: owner, 7 Dec 2026 (was: not found on the pages sent)"
+
+
+def test_owner_not_found_never_overwrites_a_value():
+    with pytest.raises(ValueError, match="not overwritten"):
+        OwnerNotFound(ISIN, "related_party_purchases", FY, "x", "y", was={"value": 5.0, "verified": True})
+
+
+def test_analyst_prints_the_not_found_reason(build):
+    rows = [dict(f(it, FY25, 0, verified=False), value=None, unit=None, check_note=NO_TOTAL, extractor="owner")
+            for it in ("related_party_purchases", "related_party_sales", "related_party_loans_outstanding")]
+    _, r = run(build, [f("contingent_liabilities_total", FY25, 520)] + rows + AUDIT_ROWS)
+    assert f"Related-party purchases: {NO_TOTAL}." in r.finding
+    assert f"related party sales: {NO_TOTAL}" in r.could_not_check
+    assert not any("waits for the owner's review" in g for g in r.could_not_check if "related party" in g)
