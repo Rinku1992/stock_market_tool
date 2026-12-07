@@ -10,7 +10,8 @@ For the latest 4 quarters (12 months) with segment figures:
 3. profit concentration: share of total segment result from the largest contributor; any segment with a loss;
 4. year on year by segment, only when 8 quarters are loaded;
 5. Check lines against src/smt/assumptions/business_model_limits.json ("starting values, judgement not measured").
-Lenders: segments and results are printed, no margin. An unallocated line (a member named "unallocated") is not a
+Lenders: segments, shares and results are printed; no margin and no concentration Check lines (owner's decision,
+7 Dec 2026: a lender earning most of its revenue from lending is normal). A segment with a loss still gives a Check. An unallocated line (a member named "unallocated") is not a
 segment: it is printed apart and left out of the shares. Segment names are matched across quarters with footnote marks
 removed ("(refer note 4)", "#", "*"); the latest quarter's name is shown.
 """
@@ -25,6 +26,7 @@ from smt.analysts.valuation import UNIT, _base, _month_end
 from smt.data.financials import market_close_utc
 from smt.router import LENDER
 from smt.schema import AnalystKind, AnalystReport, Evidence, neutral_views
+from smt.sources.nse_results import UNALLOCATED_SUFFIX
 
 AID = "business_model"
 SETTINGS = Path(__file__).resolve().parents[1] / "assumptions" / "business_model_limits.json"
@@ -175,13 +177,18 @@ def business_model(ctx: AnalystContext) -> AnalystReport:
         entries.append(e)
     parts.append("Segments, largest first: " + "; ".join(entries) + ".")
     if lender:
-        parts.append("Lender: no segment margin is shown.")
+        parts.append("Lender: no segment margin and no concentration Check lines (a lender earning most of its "
+                     "revenue from lending is normal).")
     un = [r for r in rows if r["period_end"] in used and r["line_kind"] == "unallocated"]
     if un:
-        for name in dict.fromkeys(r["segment_name"] for r in un):
+        def ukey(n):  # "Corporate" and "Corporate (unallocated)" are one line (the unallocated rule, 7 Dec 2026)
+            m = UNALLOCATED_SUFFIX.match(n)
+            return (m["base"] if m else n).strip().lower()
+        for key in dict.fromkeys(ukey(r["segment_name"]) for r in un):
+            name = [r["segment_name"] for r in un if ukey(r["segment_name"]) == key][-1]  # the latest name
             shown = []
             for item in ("revenue", "result"):
-                got = {r["period_end"]: r["value"] for r in un if r["segment_name"] == name and r["item"] == item}
+                got = {r["period_end"]: r["value"] for r in un if ukey(r["segment_name"]) == key and r["item"] == item}
                 miss = [q for q in used if q not in got]
                 shown.append(f"{item} not filed for {', '.join(map(str, miss))}" if miss else
                              f"{item} {_cr(sum(got.values()))}")  # missing stays missing, never zero
@@ -196,7 +203,7 @@ def business_model(ctx: AnalystContext) -> AnalystReport:
         parts.append(s)
         if c["top2"] is not None:
             feats["bm_top2_segment_share"] = c["top2"]
-        if above(c["top"], lim["limits"]["top_segment_share"]):
+        if not lender and above(c["top"], lim["limits"]["top_segment_share"]):
             checks.append(f"Check: the largest segment ({segs[0]['name']}) is {_pct(c['top'])} of segment revenue, "
                           f"above {_pct(lim['limits']['top_segment_share'])}.")
     if c["top_profit"] is not None:
@@ -205,7 +212,7 @@ def business_model(ctx: AnalystContext) -> AnalystReport:
                     f"segment result {_cr(c['result_total'])})" if c["losses"] else
                     f"total segment result {_cr(c['result_total'])}")
         parts.append(f"Largest profit contributor: {c['lead']['name']}, {_pct(c['top_profit'])} of {base_txt}.")
-        if above(c["top_profit"], lim["limits"]["top_profit_share"]):
+        if not lender and above(c["top_profit"], lim["limits"]["top_profit_share"]):
             checks.append(f"Check: one segment ({c['lead']['name']}) gives {_pct(c['top_profit'])} of segment profit, "
                           f"above {_pct(lim['limits']['top_profit_share'])}.")
     elif c["result_total"] is not None:

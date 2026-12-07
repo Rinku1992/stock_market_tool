@@ -1080,3 +1080,64 @@ Newest at the bottom. One entry per choice, with the reason.
      segment (test added).
   4. TITAN's Mar 2026 quarter would reconcile (+0.39%) if "Corporate" were read as the unallocated line. Kept as the
      owner's open item; until then TITAN uses 3 quarters, which are not consecutive.
+
+## Owner's decisions on segments, and one-off items (7 Dec 2026)
+
+- **Unallocated rule widened (owner's decision).** A segment member is the unallocated line if its name says
+  "unallocated" (or "unallocable"), or if the same company files a member "<Name> (unallocated)" in other periods and
+  this period only reconciles within 0.5% when "<Name>" is left out. Decided per period; result rows share the period
+  and balance sheet rows follow the quarter with the same end date. The known names come from the company's other
+  stored filings (the rebuild reads them all first; a new load reads the stored segment_values) and are kept in the
+  raw file's manifest entry, so a re-parse gives the same answer. Re-run: TITAN Mar 2026 quarter +0.39% (was +0.68%)
+  and FY26 +0.30% (was +0.63%), both reconciled now. TITAN's block uses 4 quarters: Jewellery 90.1% of segment
+  revenue, top two 96.4%, Jewellery 86.3% of segment result. The unallocated line under its two names is shown as one
+  line (revenue Rs 1,012 crore, result Rs 478 crore over the 4 quarters). Stored financials unchanged (7,128 rows,
+  same hash). Tests: the "<Name> (unallocated)" case, and "Corporate" kept a segment when leaving it out does not fix
+  the sum (both when the period reconciles with it and when it fails both ways).
+- **Lenders (owner's decision):** segment shares are printed, but no concentration Check lines, because a lender
+  earning most of its revenue from lending is normal. A segment with a loss still gives a Check. M&MFIN's two
+  concentration Checks are gone.
+- **report_facts schema v3** (needed for several one-off rows in one quarter, since the key had no room for them):
+  nullable entry_ref (in the key), after_tax_value and booked_in. Moved like v2: backup data/lake_backup_2026-12-07
+  (2,838 files, `diff -r` identical); rebuilt from the stored raw payloads with no LLM into a scratch lake first
+  (63 raw files, 101 rows before, 101 after, 0 differences), then into data/lake (same: 101 / 101 / 0). The v2 folder
+  checksum is the same before and after, and v1 and v2 are kept. migrate.compare now compares value_text like other
+  columns and checks only the columns added since the old version are empty; the migration list now includes
+  owner_not_found and owner_one_off.
+- **One-off rule.** Item one_off_item, owner-entered through report_facts (`smt.report_facts oneoff`): quarter end,
+  amount before tax (+ gain, - loss), after-tax amount only if the filing states it, where it is booked, exact quote,
+  page. It is stored as proposed (verified = false). It is confirmed on the owner's behalf only if code finds: the
+  quote on the page word for word; the amount in the quote; the quote itself calling it one-time or non-recurring;
+  and, when booked in other income, the amount not larger than that quarter's other income. `confirm --entry` refuses
+  any other row. An item the filing does not clearly call one-time or non-recurring is not stored; it is listed for
+  the owner as a possible one-off.
+- **Tax range.** Profit before one-off items = reported owners' profit - after-tax one-offs in the 12 months. When an
+  after-tax amount is not stated: one end removes the full pre-tax amount (no tax on it), the other removes it net of
+  the 12-month effective tax rate (tax / profit before tax). The features _low and _high are the smaller and larger
+  profit, whatever the sign of the item. P/E _low comes from the higher profit. One-off share of profit before tax
+  uses the sum of the absolute pre-tax amounts, so a gain and a loss cannot cancel. Limit one_off_share 5%, a starting
+  value (earnings_quality.json v2026-12-07; v2026-11-26 kept in history/).
+- **Why EBIT is not adjusted here.** EBIT, ROIC, EV and the reverse valuation keep their values (owner's rule). The
+  owner's instruction says to change only the profit-based measures in this task. A one-off in an operating line
+  would also need its own share in each quarter's EBIT and a tax view per item. So an item booked in an operating line
+  (not other income, not exceptional) gets a Check line saying EBIT is not adjusted. Existing features keep their
+  values, and a stock with no one_off_item rows only gains the "not checked" line "one-off items: no results notes
+  loaded" (TCS and M&MFIN pages compared line by line: only that line, plus M&MFIN's lender decision).
+- **TITAN, Sep 2026 results (Part A, code search of the PDF, notes to the consolidated results p16-18):**
+  - Note 6 (p17): labour codes, "Considering the materiality and regulatory-driven, non-recurring nature of this
+    impact, the Group had presented such incremental impact amounting to f 101 crore as an exceptional item in the
+    consolidated financial results for year ended 31 March 2026." Stored and confirmed: -101 crore, exceptional items,
+    after tax not stated. Quarter end 2026-03-31, because the note gives the FY26 total; the filed XBRL books it as
+    -152 crore (Dec 2025 quarter) and +51 crore (Mar 2026 quarter). Both quarters are inside today's 12 months. From
+    the Dec 2026 quarter on, the Dec 2025 part leaves the window while this row stays in it (open item).
+  - Note 9 (p18): the NCI put option liability was remeasured, a gain of 671 crore, shown in the P&L as its own line
+    "III. Fair value change of put option liability over NCI" (not in other income of 145, not exceptional). The
+    filed XBRL puts it inside OtherIncome (816 = 145 + 671). The filing does not call it one-time or non-recurring;
+    the press release (p3) calls it a "non-operational Ind-AS credit". Not stored: possible one-off for the owner.
+  - Customs duty: only in the press release (p3, p4): "custom duty gains of 536 crores for Q2FY27 and 943 crores for
+    H1FY27", taken out of Jewellery India EBIT (2,281 against 1,745), so it sits in operating profit. The line is not
+    named and it is not called one-time. Not stored: possible one-off for the owner. The P&L's own 536 is finance
+    costs.
+  - Cross-check by code: other income per quarter (XBRL) Sep 2025 112, Dec 2025 151, Mar 2026 184, Jun 2026 146,
+    Sep 2026 816 (PDF: 145 + 671 on its own line). Unallocated segment result Sep 2025 -27, Dec 2025 -8, Mar 2026
+    -141, Jun 2026 -1, Sep 2026 628, consistent with the 671 gain sitting in the corporate line (not verified).

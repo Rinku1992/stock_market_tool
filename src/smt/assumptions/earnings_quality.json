@@ -1,16 +1,17 @@
 {
   "name": "earnings_quality",
-  "version": "2026-11-26",
+  "version": "2026-12-07",
   "label": "starting values, judgement not measured",
   "limits": {
-    "exceptional_share": 0.10,
+    "exceptional_share": 0.1,
     "other_income_share": 0.25,
     "tax_rate_low": 0.18,
     "tax_rate_high": 0.32,
-    "working_capital_gap": 0.10
+    "working_capital_gap": 0.1,
+    "one_off_share": 0.05
   },
   "context": {
     "standard_tax_rate": 0.25
   },
-  "note": "Limits for the earnings quality analyst's 'Check:' lines. Judgement, not measured from outcomes; the owner may change them (new version, old kept in history/)."
+  "note": "Limits for the earnings quality analyst's 'Check:' lines. Judgement, not measured from outcomes; the owner may change them (new version, old kept in history/). one_off_share (7 Dec 2026): verified one-off items (sum of the absolute pre-tax amounts) as a share of 12-month profit before tax; starting value."
 }

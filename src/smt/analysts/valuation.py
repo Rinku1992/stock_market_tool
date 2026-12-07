@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from smt.analysts import adjustments as adj
+from smt.analysts import one_offs as oo
 from smt.analysts.base import AnalystContext
 from smt.data.financials import load_financials
 from smt.data.prices import load_bars
@@ -291,6 +292,7 @@ def earnings_power(ctx: AnalystContext) -> AnalystReport:
     else:
         gaps.append("core profit: exceptional items not filed for all 4 quarters")
     feats.update({"val_profit_ttm": np_, "val_owners_profit_ttm": own})
+    one_off_lines(ctx, b, b.q, own, parts, gaps, feats)
 
     if b.st.label == LENDER:
         parts.append("Owner earnings, free cash flow, cash conversion and accruals are not used for a lender: "
@@ -336,6 +338,40 @@ def earnings_power(ctx: AnalystContext) -> AnalystReport:
     return _report(ctx, "earnings_power", " ".join(parts), b, gaps + need, feats)
 
 
+def one_off_lines(ctx, b: "Base", end: date, own: float | None, parts: list, gaps: list, feats: dict) -> None:
+    """earnings_power: profit before one-off items (verified one_off_item rows); EBIT is not changed."""
+    rows, any_rows = oo.load_one_offs(ctx.lake, ctx.instrument_id, ctx.as_of)
+    if not any_rows:
+        gaps.append(oo.NO_ROWS)
+        return
+    a = oo.adjust(own, rows, end, oo.tax_rate(b.fin, end))
+    if not a.rows:
+        parts.append(f"One-off items: none verified in the 12 months to {end}.")
+        return
+    parts.append(f"One-off items in the 12 months to {end} (verified, from the filing's notes): {oo.describe(a.rows)}.")
+    if a.exact is not None:
+        feats.update({"ep_one_offs_after_tax": a.after_tax, "ep_profit_ex_one_offs": a.exact})
+        parts.append(f"Profit before one-off items {_cr(a.exact)} (owners' profit {_cr(own)} minus after-tax one-offs "
+                     f"{oo.signed(a.after_tax)}).")
+    elif a.done:
+        feats.update({"ep_profit_ex_one_offs_low": a.low, "ep_profit_ex_one_offs_high": a.high})
+        parts.append(f"Profit before one-off items {_cr(a.low)} to {_cr(a.high)} (owners' profit {_cr(own)}; "
+                     f"{'; '.join(a.notes)}).")
+    else:
+        parts.append(f"Profit before one-off items: not computed ({a.why}).")
+        gaps.append(f"profit before one-off items: not computed ({a.why})")
+    parts.extend(oo.operating_checks(a.rows))
+
+
+def one_off_profit(ctx, b: "Base", end: date, own: float | None):
+    """(exact, low, high) profit before one-off items for the 12 months to end; all None when there is none."""
+    rows, _ = oo.load_one_offs(ctx.lake, ctx.instrument_id, ctx.as_of)
+    a = oo.adjust(own, rows, end, oo.tax_rate(b.fin, end))
+    if not a.rows or not a.done:
+        return None, None, None
+    return a.exact, a.low, a.high
+
+
 # ---------------------------------------------------------------- capital returns
 
 def _cash(fin: Fin, d: date) -> tuple[float | None, list[str]]:
@@ -374,6 +410,15 @@ def capital_returns(ctx: AnalystContext) -> AnalystReport:
     roe = _ratio(own, eq_o) if eq_o and eq_o > 0 else None
     parts.append(f"ROE {_pc(roe)} (owners' profit {_cr(own)} / owners' equity, {how_eq}).")
     feats["val_roe"] = roe
+    if eq_o and eq_o > 0:
+        ex_, lo_, hi_ = one_off_profit(ctx, b, end, own)
+        if ex_ is not None:
+            feats["val_roe_ex_one_offs"] = ex_ / eq_o
+            parts.append(f"ROE before one-off items {_pc(ex_ / eq_o)} (profit before one-off items {_cr(ex_)}).")
+        elif lo_ is not None:
+            feats.update({"val_roe_ex_one_offs_low": lo_ / eq_o, "val_roe_ex_one_offs_high": hi_ / eq_o})
+            parts.append(f"ROE before one-off items {_pc(lo_ / eq_o)} to {_pc(hi_ / eq_o)} (profit before one-off items "
+                         f"{_cr(lo_)} to {_cr(hi_)}).")
 
     if b.st.label == LENDER:
         ta, how_ta = b.fin.avg(end, "total_assets")
@@ -681,6 +726,17 @@ def relative_valuation(ctx: AnalystContext) -> AnalystReport:
         if core_own is not None and core_own > 0:
             s += f"; core P/E {_x(mcap / core_own)} (before exceptional items)"
             feats["val_pe_core"] = mcap / core_own
+        ex_, lo_, hi_ = one_off_profit(ctx, b, b.q, own)
+        if ex_ is not None and ex_ > 0:
+            feats.update({"val_pe_ex_one_offs": mcap / ex_, "val_earnings_yield_ex_one_offs": ex_ / mcap})
+            s += (f"; P/E before one-off items {_x(mcap / ex_)}, earnings yield {_pc(ex_ / mcap)} (profit before one-off "
+                  f"items {_cr(ex_)})")
+        elif lo_ is not None and lo_ > 0:
+            # the higher profit gives the lower P/E
+            feats.update({"val_pe_ex_one_offs_low": mcap / hi_, "val_pe_ex_one_offs_high": mcap / lo_,
+                          "val_earnings_yield_ex_one_offs_low": lo_ / mcap, "val_earnings_yield_ex_one_offs_high": hi_ / mcap})
+            s += (f"; P/E before one-off items {_x(mcap / hi_)} to {_x(mcap / lo_)}, earnings yield {_pc(lo_ / mcap)} to "
+                  f"{_pc(hi_ / mcap)} (profit before one-off items {_cr(lo_)} to {_cr(hi_)})")
         return s + "."
 
     if b.st.label == REAL_ESTATE:
