@@ -212,12 +212,15 @@ def test_footnote_marks_do_not_split_a_segment():
 def test_shares_and_margins_by_hand(tmp_path):
     r, feats = run(tmp_path, [filing(q, 1000, SEGS) for q in FOUR])
     # 4 quarters: Alpha 2,400 of 4,000 = 60.0%; Beta 1,200 = 30.0%; Gamma 400 = 10.0%
-    # results: Alpha 480 (margin 480 / 2,400 = 20.0%), Beta 120 (10.0%), Gamma -40 (-10.0%); total 560
+    # results: Alpha 480 (margin 480 / 2,400 = 20.0%), Beta 120 (10.0%), Gamma -40 (-10.0%); net 560
+    # profit share: Gamma has a loss, so the base is the profit-making segments, 480 + 120 = 600: 480 / 600 = 80.0%
     assert ("Segments, largest first: Alpha Rs 2,400 crore (60.0%), result Rs 480 crore, margin 20.0%; Beta Rs 1,200 "
             "crore (30.0%), result Rs 120 crore, margin 10.0%; Gamma Rs 400 crore (10.0%), result Rs -40 crore, margin "
             "-10.0%.") in r.finding
     assert feats["bm_top_segment_share"] == pytest.approx(0.60) and feats["bm_top2_segment_share"] == pytest.approx(0.90)
-    assert feats["bm_top_profit_share"] == pytest.approx(480 / 560) and feats["bm_segment_count"] == 3  # 85.7%
+    assert feats["bm_top_profit_share"] == pytest.approx(0.80) and feats["bm_segment_count"] == 3
+    assert ("Largest profit contributor: Alpha, 80.0% of the profits of the profit-making segments, Rs 600 crore (a "
+            "segment has a loss; net segment result Rs 560 crore).") in r.finding
     assert "4 of 4 reconciled and used" in r.finding and "Total segment revenue Rs 4,000 crore over 12 months" in r.finding
     assert "Year on year by segment: not loaded (needs 8 quarters)." in r.finding
     assert "Check: segment(s) with a loss over 12 months: Gamma (Rs -40 crore)." in r.finding
@@ -321,7 +324,7 @@ def test_page_business_mix_block_is_first_and_reads_the_table(tmp_path):
     block = {r.label: (r.value, r.basis) for r in page.rows if r.group == "Business mix"}
     assert block["Largest segment, share of segment revenue"] == ("60.0%", "4 of 4 quarters to 2026-09-30, reconciled")
     assert block["Top two segments, share of segment revenue"][0] == "90.0%"
-    assert block["Largest profit contributor, share of segment result"][0] == "85.7%"  # 480 / 560
+    assert block["Largest profit contributor, share of segment result"][0] == "80.0%"  # 480 / (480 + 120)
     assert block["Reportable segments"][0] == "3"
     head, rows = page.tables["Business mix"][0]
     assert head == ["Segment", "Revenue", "Share", "Result", "Margin"]
@@ -331,3 +334,29 @@ def test_page_business_mix_block_is_first_and_reads_the_table(tmp_path):
                          "result Rs 2 crore, margin 20.0%; B Rs 10 crore (50.0%), result not filed.")[0][1] == [
         ["Banking, Financial Services and Insurance", "Rs 10 crore", "50.0%", "Rs 2 crore", "20.0%"],
         ["B", "Rs 10 crore", "50.0%", "not filed", "-"]]
+
+
+def test_profit_share_never_passes_100_with_a_loss(tmp_path):
+    # results 100 and -50: net 50 would give 200%; the base is the profits, 100: one segment gives 100.0%
+    r, feats = run(tmp_path, [filing(q, 1000, [("Alpha", 600, 100), ("Beta", 400, -50)]) for q in FOUR])
+    assert feats["bm_top_profit_share"] == pytest.approx(1.0)
+    assert "Check: one segment (Alpha) gives 100.0% of segment profit, above 80.0%." in r.finding
+    assert "Check: segment(s) with a loss over 12 months: Beta (Rs -200 crore)." in r.finding
+
+
+def test_missing_unallocated_item_is_not_shown_as_zero(tmp_path):
+    files = [filing(q, 1000, SEGS + [("Corporate (unallocated)", 40, 35)]) for q in FOUR[:3]]
+    last = filing("2026-09-30", 1000, SEGS + [("Corporate (unallocated)", 40, 35)]).replace(
+        b'<f:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef="OneReportableFinance4D" unitRef="INR" '
+        b'decimals="-7">350000000</f:SegmentProfitLossBeforeTaxAndFinanceCosts>', b"")
+    r, _ = run(tmp_path, files + [last])
+    assert ("Unallocated line 'Corporate (unallocated)' (left out of the shares): revenue Rs 160 crore, result not "
+            "filed for 2026-09-30.") in r.finding
+
+
+def test_inter_segment_noted_on_the_shares(tmp_path):
+    segs = [("Alpha", 700, 70), ("Beta", 350, 35)]
+    r, feats = run(tmp_path, [filing(q, 1000, segs, inter=50) for q in FOUR])
+    assert ("Total segment revenue Rs 4,200 crore over 12 months; shares are of this total (before taking off "
+            "inter-segment revenue of Rs 200 crore, which is not split by segment).") in r.finding
+    assert feats["bm_top_segment_share"] == pytest.approx(2800 / 4200)

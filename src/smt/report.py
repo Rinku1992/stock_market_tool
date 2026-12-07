@@ -183,7 +183,7 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
     add("Business mix", "Largest profit contributor, share of segment result", "bm_top_profit_share", "pct", bm_basis,
         "segments")
     bm_notes = []
-    for x in re.findall(r"(?:Not computed|Figures cover|Lender: no segment margin|Unallocated line|Year on year "
+    for x in re.findall(r"(?:Total segment revenue|Not computed|Figures cover|Lender: no segment margin|Unallocated line|Year on year "
                         r"by segment)[^.]*(?:\.\d[^.]*)*\.", bm):
         bm_notes.append(x)
 

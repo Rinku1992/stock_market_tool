@@ -103,9 +103,14 @@ def concentration(segs: list[dict]) -> dict:
     res = [s["result"] for s in segs]
     rtotal = sum(res) if segs and None not in res else None
     lead = max(segs, key=lambda s: s["result"]) if rtotal is not None else None
-    tps = share(lead["result"], rtotal) if lead else None
-    return {"total": total, "top": top, "top2": top2, "result_total": rtotal, "lead": lead, "top_profit": tps,
-            "losses": [s for s in segs if s["result"] is not None and s["result"] < 0]}
+    losses = [s for s in segs if s["result"] is not None and s["result"] < 0]
+    # with a loss-making segment, the net total understates the profit pool (a share could pass 100%): the base is
+    # then the profits of the profit-making segments only, and the text says so
+    profits = sum(r for r in res if r > 0) if rtotal is not None else None
+    base = profits if losses else rtotal
+    tps = share(lead["result"], base) if lead and lead["result"] > 0 else None
+    return {"total": total, "top": top, "top2": top2, "result_total": rtotal, "profit_base": base, "lead": lead,
+            "top_profit": tps, "losses": losses}
 
 
 def _cr(v: float) -> str:
@@ -153,7 +158,10 @@ def business_model(ctx: AnalystContext) -> AnalystReport:
     if c["total"] is None:
         parts.append("Not computed: a segment has no revenue in a used quarter.")
     else:
-        parts.append(f"Total segment revenue {_cr(c['total'])} over {span}; shares are of this total.")
+        inter = [r for r in rows if r["period_end"] in used and r["line_kind"] == "inter_segment" and r["value"]]
+        parts.append(f"Total segment revenue {_cr(c['total'])} over {span}; shares are of this total" +
+                     (f" (before taking off inter-segment revenue of {_cr(sum(r['value'] for r in inter))}, which is not "
+                      "split by segment)." if inter else "."))
     entries = []
     for s in segs:
         if s["revenue"] is None:
@@ -171,9 +179,13 @@ def business_model(ctx: AnalystContext) -> AnalystReport:
     un = [r for r in rows if r["period_end"] in used and r["line_kind"] == "unallocated"]
     if un:
         for name in dict.fromkeys(r["segment_name"] for r in un):
-            rev = sum(r["value"] for r in un if r["segment_name"] == name and r["item"] == "revenue")
-            res = sum(r["value"] for r in un if r["segment_name"] == name and r["item"] == "result")
-            parts.append(f"Unallocated line '{name}' (left out of the shares): revenue {_cr(rev)}, result {_cr(res)}.")
+            shown = []
+            for item in ("revenue", "result"):
+                got = {r["period_end"]: r["value"] for r in un if r["segment_name"] == name and r["item"] == item}
+                miss = [q for q in used if q not in got]
+                shown.append(f"{item} not filed for {', '.join(map(str, miss))}" if miss else
+                             f"{item} {_cr(sum(got.values()))}")  # missing stays missing, never zero
+            parts.append(f"Unallocated line '{name}' (left out of the shares): {', '.join(shown)}.")
     lim = load_limits()
     feats, checks = {"bm_segment_count": len([r for r in rows if r["period_end"] == used[-1]
                                               and r["line_kind"] == "segment" and r["item"] == "revenue"])}, []
@@ -189,8 +201,10 @@ def business_model(ctx: AnalystContext) -> AnalystReport:
                           f"above {_pct(lim['limits']['top_segment_share'])}.")
     if c["top_profit"] is not None:
         feats["bm_top_profit_share"] = c["top_profit"]
-        parts.append(f"Largest profit contributor: {c['lead']['name']}, {_pct(c['top_profit'])} of total segment result "
-                     f"{_cr(c['result_total'])}.")
+        base_txt = (f"the profits of the profit-making segments, {_cr(c['profit_base'])} (a segment has a loss; net "
+                    f"segment result {_cr(c['result_total'])})" if c["losses"] else
+                    f"total segment result {_cr(c['result_total'])}")
+        parts.append(f"Largest profit contributor: {c['lead']['name']}, {_pct(c['top_profit'])} of {base_txt}.")
         if above(c["top_profit"], lim["limits"]["top_profit_share"]):
             checks.append(f"Check: one segment ({c['lead']['name']}) gives {_pct(c['top_profit'])} of segment profit, "
                           f"above {_pct(lim['limits']['top_profit_share'])}.")

@@ -1069,3 +1069,14 @@ Newest at the bottom. One entry per choice, with the reason.
   largest segment above 70% of segment revenue; one segment above 80% of segment profit; any segment with a loss.
   Lenders get the same Check lines (the owner's rule names only "no margin" for lenders), so M&MFIN shows both
   concentration Checks.
+- **Red team RISK items on this branch (7 Dec 2026) and what was done:**
+  1. A missing unallocated figure could print as "Rs 0 crore": fixed. Each item is summed only when every used
+     quarter has it, else "not filed for <quarter>" (test added).
+  2. Profit concentration could pass 100% when a segment loses money (net total as the base): fixed. With a
+     loss-making segment, the base is the profits of the profit-making segments, and the text says so with the net
+     total beside it (tests: 480 / 600 = 80.0%; 100 against -50 gives 100.0%, not 200%).
+  3. Shares are of gross segment revenue, which includes inter-segment revenue where filed (M&MFIN: Rs 253 crore
+     over 4 quarters, about 1.1%): now stated in the text, with the amount, because the filing does not split it by
+     segment (test added).
+  4. TITAN's Mar 2026 quarter would reconcile (+0.39%) if "Corporate" were read as the unallocated line. Kept as the
+     owner's open item; until then TITAN uses 3 quarters, which are not consecutive.
