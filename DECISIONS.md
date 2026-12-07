@@ -1020,3 +1020,11 @@ Newest at the bottom. One entry per choice, with the reason.
 - **Open item (owner's decision to log):** TITAN related parties have no printed total (note 34, p444 to 449: columns
   Relationship | FY26 | FY25, no total column or row; no loans balance). Revisit if the owner later allows a code sum
   of the listed parties, as was done for the TCS contingent items.
+- **Red team RISK items on this branch (7 Dec 2026) and what was done:**
+  1. The `notfound` CLI had no test of the path that writes to the lake: fixed. A new test runs
+     `main(["notfound", ...])`, reads the row back, re-runs the LLM checks (reparse) and checks the decision survives,
+     the point-in-time view before the decision, and that a row with a value is refused.
+  2. The lake rows written from the CLI (TCS confirms, TITAN not found) are not covered by tests, and the claim that
+     all six TCS items pass the year check (and fail when swapped) needs the PDF, which is not in git. Logged: the
+     check was run in the build session against data/annual_reports/TCS_FY26.pdf (pages 225 and 227) and printed for
+     the owner; tests cover the same checks on a made-up page.

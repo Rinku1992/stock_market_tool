@@ -359,3 +359,26 @@ def test_lease_sum_check_flags_the_tcs_split_number():
     no_total = {("lease_liabilities_current", FY): mk(1830), ("lease_liabilities_noncurrent", FY): mk(453)}
     lease_sum_check(no_total, YEARS)
     assert all(r["verified"] for r in no_total.values())
+
+
+def test_notfound_cli_appends_a_row_and_survives_reparse(tmp_path, monkeypatch, capsys):
+    """Owner's decision (7 Dec 2026): an item stays not found, with a reason; written through the contract."""
+    import smt.report_facts as rf
+    from smt.sources.owner_review import current_facts, find_row
+    lake, ex = _stored_extraction(tmp_path)
+    monkeypatch.setattr(rf, "_lake", lambda: lake)
+    monkeypatch.setattr(rf, "_isin", lambda lake, symbol, given, p: ISIN)
+    rf.main(["notfound", f"TEST:rnd_expenditure:{FY}", "--reason", "the note prints no total", "--note", "owner"])
+    assert "check note: not found: the note prints no total" in capsys.readouterr().out
+    new = find_row(lake, ISIN, "rnd_expenditure", FY)
+    assert (new["value"], new["verified"], new["source"], new["extractor"]) == (None, False, "owner_not_found", "owner")
+    assert new["check_note"] == "not found: the note prints no total"
+    raw = next(p for p in (tmp_path / "lake").rglob("*.json.gz") if "annual_report_llm" in str(p))
+    reparse(ReportFactsRecord(ex), lake, raw)  # re-running the LLM checks does not undo the decision
+    assert find_row(lake, ISIN, "rnd_expenditure", FY)["check_note"] == "not found: the note prints no total"
+    before = [r for r in current_facts(lake, ISIN, as_of=datetime(2026, 9, 1, tzinfo=timezone.utc))
+              if r["item"] == "rnd_expenditure" and r["fiscal_year_end"] == FY]
+    assert before[0]["check_note"] != "not found: the note prints no total"  # point in time: not before the decision
+    # a row with a value is never covered
+    with pytest.raises(ValueError, match="not overwritten"):
+        rf.main(["notfound", f"TEST:interest_on_lease_liabilities:{FY}", "--reason", "x", "--note", "y"])
