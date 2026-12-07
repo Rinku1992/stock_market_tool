@@ -212,7 +212,9 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
             m12, "R&D")
     # 2. cash
     add("Cash", "Reported profit", "val_profit_ttm", "cr", m12, "reported profit")
-    add_one_off("Cash", "Owners' profit before one-off items", "ep_profit_ex_one_offs", "cr", oo_basis)
+    own_ttm = feat("val_owners_profit_ttm")
+    add_one_off("Cash", "Owners' profit before one-off items", "ep_profit_ex_one_offs", "cr",
+                oo_basis + (f", from owners' profit {_cr(own_ttm)}" if own_ttm is not None else ""))
     add("Cash", "Core profit (before exceptional items)", "val_core_profit_ttm", "cr", m12, "core profit")
     if not lender:
         add("Cash", "Free cash flow", "val_fcf_ttm", "cr", cf_how or "", "cash flow")

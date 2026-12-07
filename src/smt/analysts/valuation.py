@@ -360,7 +360,14 @@ def one_off_lines(ctx, b: "Base", end: date, own: float | None, parts: list, gap
     else:
         parts.append(f"Profit before one-off items: not computed ({a.why}).")
         gaps.append(f"profit before one-off items: not computed ({a.why})")
+    parts.append("Only verified one-off items are removed; anything else in the filings is not checked here.")
     parts.extend(oo.operating_checks(a.rows))
+    exc, _ = b.fin.ttm(end, "exceptional_items")
+    mine = [r["value"] for r in a.rows if r["booked_in"] == "exceptional_items"]
+    if mine and exc is not None and abs(sum(mine) - exc) > 1e7:  # more than Rs 1 crore apart
+        parts.append(f"Check: one-off items booked in exceptional items ({oo.signed(sum(mine))}) differ from the "
+                     f"exceptional items filed for the 12 months to {end} ({oo.signed(exc)}); a row may cover quarters "
+                     "outside these 12 months.")
 
 
 def one_off_profit(ctx, b: "Base", end: date, own: float | None):

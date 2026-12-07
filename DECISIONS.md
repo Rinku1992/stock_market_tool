@@ -1141,3 +1141,18 @@ Newest at the bottom. One entry per choice, with the reason.
   - Cross-check by code: other income per quarter (XBRL) Sep 2025 112, Dec 2025 151, Mar 2026 184, Jun 2026 146,
     Sep 2026 816 (PDF: 145 + 671 on its own line). Unallocated segment result Sep 2025 -27, Dec 2025 -8, Mar 2026
     -141, Jun 2026 -1, Sep 2026 628, consistent with the 671 gain sitting in the corporate line (not verified).
+- **Red team RISK items on this branch (7 Dec 2026) and what was done:**
+  1. No as-of or missing-case tests for one-offs: fixed. Tests added: a row published after as_of is not used; owners'
+     profit missing gives "not computed"; no tax rate gives no range.
+  2. The page did not say that unverified items (TITAN's Rs 671 crore NCI put option credit, 9.5% of owners'
+     profit, and the Rs 536 crore customs duty gain) are still inside "profit before one-off items": the analyst
+     now says "Only verified one-off items are removed; anything else in the filings is not checked here." The two
+     items are listed for the owner as possible one-offs (here and in agent_tree). They are not on the page, because
+     the rule says not to store them.
+  3. The labour-codes row (-101 at 2026-03-31) will be wrong once the Dec 2025 quarter (-152) leaves the window: a
+     code guard is added. When the one-offs booked in exceptional items differ by more than Rs 1 crore from the
+     exceptional items filed in the same 12 months, a Check line says so (test added; today -101 = -152 + 51, so
+     TITAN shows no Check).
+  4. agent_tree and BLUEPRINT still said one-off items were to come: fixed.
+  5. "Owners' profit before one-off items" sat under "Reported profit", which includes minorities: its basis now
+     names the owners' profit it starts from (TITAN: Rs 7,033 crore, the same as reported).

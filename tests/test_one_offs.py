@@ -180,3 +180,34 @@ def test_proposed_row_is_not_verified_and_a_failed_one_cannot_be_confirmed(tmp_p
     bad = find_row(lake, ISIN, "one_off_item", JUN25, "good")
     assert bad["verified"] is False and "does not call it one-time or non-recurring" in bad["check_note"]
     assert find_row(lake, ISIN, "one_off_item", JUN25, "ok")["value"] == -101 * CR
+
+
+def test_a_row_published_after_as_of_is_not_used(build):
+    from datetime import datetime, timezone
+    late = dict(oo(JUN25, 40, after=30), published_at=datetime(2025, 12, 1, tzinfo=timezone.utc))  # after 28 Nov
+    ctx = build([late])
+    earnings_power(ctx)
+    assert feat(ctx, "ep_profit_ex_one_offs") is None
+
+
+def test_profit_missing_is_not_computed(build):
+    ctx = build([oo(JUN25, 40, after=30)], skip=("dec24",))  # Dec 2024 quarter not loaded
+    r = earnings_power(ctx)
+    assert "Profit before one-off items: not computed (owners' profit missing for the 12 months)." in r.finding
+    assert feat(ctx, "ep_profit_ex_one_offs") is None
+
+
+def test_tax_rate_not_computed_gives_no_range():
+    from smt.analysts.one_offs import adjust
+    rows = [{"fiscal_year_end": JUN25, "entry_ref": "x", "value": 40 * CR, "after_tax_value": None}]
+    a = adjust(560 * CR, rows, SEP25, None)
+    assert not a.done and a.why.startswith("an after-tax amount is not stated and the 12-month effective tax rate")
+
+
+def test_exceptional_rows_that_do_not_match_the_filed_exceptional_items_give_a_check(build):
+    # the made-up filings file exceptional items of 0 every quarter; a -40 row booked there does not match
+    ctx = build([oo(JUN25, -40, after=-30)])
+    f = earnings_power(ctx).finding
+    assert ("Check: one-off items booked in exceptional items (-Rs 40 crore) differ from the exceptional items filed "
+            "for the 12 months to 2025-09-30 (+Rs 0 crore)") in f
+    assert "Only verified one-off items are removed" in f
