@@ -10,6 +10,8 @@ Nothing is edited. Both append a new row through the contract, with the payload 
 - add: an owner-entered figure (item, value, unit, page, quote). Code still checks the quote is on that
   page of the PDF word for word, the unit is stated there and the value is a number in the quote.
   published_at = end of the filing day, like any figure from the report.
+- notfound: the owner's decision that an item stays not found (value None, verified false), with a reason the page
+  prints as "not found: <reason>". published_at = the time of the decision, like confirm.
 
 Readers take the row with the latest published_at per instrument, fiscal year and item (current_facts).
 """
@@ -92,6 +94,46 @@ class OwnerConfirmation:
                  "value_text": r.get("value_text"),
                  "published_at": datetime.fromisoformat(d["confirmed_at"]),
                  "source_ref": f"confirms raw {(r.get('raw_sha256') or '')[:12]} (was: {r.get('check_note') or '-'})"}]
+
+
+NOT_FOUND_PREFIX = "not found: "
+
+
+class OwnerNotFound:
+    """Adapter: the owner decides an item stays not found. No value is stored; the reason is kept for the page."""
+
+    name = "owner_not_found"
+    dataset = "report_facts"
+    raw_ext = "json"
+
+    def __init__(self, instrument_id: str, item: str, fiscal_year_end: date, reason: str, note: str,
+                 was: dict | None = None, decided_at: datetime | None = None) -> None:
+        if not reason.strip() or not note.strip():
+            raise ValueError("a reason (shown on the page) and a note (the owner's decision) are needed")
+        if was is not None and (was.get("verified") or was.get("value") is not None or was.get("value_text")):
+            raise ValueError(f"{item} {fiscal_year_end} has a value or a verified row; not overwritten with not found")
+        self.instrument_id, self.item, self.fiscal_year_end = instrument_id, item, fiscal_year_end
+        self.reason, self.note, self.was = reason.strip(), note.strip(), was
+        self.decided_at = decided_at or datetime.now(timezone.utc)
+
+    @property
+    def context(self) -> dict:
+        return {"instrument_id": self.instrument_id, "item": self.item, "fiscal_year_end": str(self.fiscal_year_end),
+                "action": "not_found"}
+
+    def fetch(self) -> bytes:
+        return json.dumps({"instrument_id": self.instrument_id, "item": self.item,
+                           "fiscal_year_end": str(self.fiscal_year_end), "reason": self.reason, "note": self.note,
+                           "was": (self.was or {}).get("check_note"), "decided_at": self.decided_at.isoformat()},
+                          sort_keys=True).encode()
+
+    def parse(self, payload: bytes) -> list[dict]:
+        d = json.loads(payload)
+        return [{"instrument_id": d["instrument_id"], "fiscal_year_end": date.fromisoformat(d["fiscal_year_end"]),
+                 "item": d["item"], "value": None, "unit": None, "page": None, "quote": None, "extractor": "owner",
+                 "verified": False, "check_note": NOT_FOUND_PREFIX + d["reason"], "value_text": None,
+                 "published_at": datetime.fromisoformat(d["decided_at"]),
+                 "source_ref": f"owner's decision: {d['note']} (was: {d['was'] or '-'})"}]
 
 
 class OwnerCorrection(OwnerConfirmation):

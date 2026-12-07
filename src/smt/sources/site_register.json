@@ -1,4 +1,4 @@
 {
-  "note": "Site register (owner's decision, 1 Dec 2026). One entry per site (host) that code may read: terms_url, robots_url, allowed (yes or no), what_was_read (what the terms and robots.txt say about automated access), checked_on (YYYY-MM-DD), checked_by. Re-check every 90 days. Paid licensed APIs (Kite) and files the owner downloads by hand are not web scraping and are not listed here. Shipped empty: no site may be fetched yet.",
+  "note": "Site register (owner's decision, 1 Dec 2026). One entry per site (host) that code may read: terms_url, robots_url, allowed (yes or no), what_was_read (what the terms and robots.txt say about automated access), checked_on (YYYY-MM-DD), checked_by. Re-check every 90 days. Every web fetch needs an entry here, official sites (NSE, BSE, company sites, rating agencies) included (owner's decision, 7 Dec 2026). The only exemptions: paid licensed APIs (Kite) and files the owner downloads by hand. nseindia.com stays hand-download only. Shipped empty: no site may be fetched yet.",
   "sites": {}
 }

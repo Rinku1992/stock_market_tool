@@ -1,4 +1,4 @@
-"""The one gate every web fetch of an "other site" goes through (CLAUDE.md hard rule 3, owner's decision 1 Dec 2026).
+"""The one gate every web fetch goes through (CLAUDE.md hard rule 3, owner's decision 1 Dec 2026).
 
     headers = before_fetch(url)        # raises SiteBlocked, or waits its turn and returns honest headers
     check_response(url, status, text)  # raises SiteBlocked on a login, paywall, CAPTCHA or block: stop, never get around it
@@ -8,7 +8,9 @@ whose check is more than 90 days old (or has no valid date). It keeps at least 5
 same site, and gives a User-Agent that says what the client is. Data fetched this way keeps a lower trust tag and is
 cross-checked before it can move a verdict.
 
-Paid licensed APIs (Kite) and files the owner downloads by hand are not covered: they are not web scraping.
+EVERY web fetch needs a register entry, official sites included: NSE, BSE, company investor pages and rating
+agencies are not exempt (owner's decision, 7 Dec 2026). The only exemptions are paid licensed APIs (Kite) and files
+the owner downloads by hand. nseindia.com stays hand-download only: it has no entry, so code may not fetch it.
 This module fetches nothing itself.
 """
 
@@ -100,7 +102,7 @@ _default: SiteGuard | None = None
 
 
 def before_fetch(url: str) -> dict:
-    """The guard every web fetch of another site must call first (one shared spacing clock per process)."""
+    """The guard every web fetch must call first, official sites included (one shared spacing clock per process)."""
     global _default
     if _default is None:
         _default = SiteGuard()
