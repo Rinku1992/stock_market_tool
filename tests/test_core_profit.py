@@ -83,6 +83,12 @@ def test_management_excluded_item_takes_ebit_and_lead_roic_down(build):
     assert feat(ctx, "ep_core_profit_low") == pytest.approx(520 * CR)
     assert feat(ctx, "ep_core_profit_high") == pytest.approx(530 * CR)
     assert "(press release, page 4" in r["earnings_power"].finding
+    assert ("range from removing the full pre-tax amount to removing it net of the 12-month effective tax rate 25.0%"
+            in r["earnings_power"].finding)
+    # 2,800 / 530 = 5.3x, 2,800 / 520 = 5.4x; yields 520 / 2,800 = 18.6%, 530 / 2,800 = 18.9%
+    assert ("P/E core (company-identified items removed) 5.3x to 5.4x, earnings yield 18.6% to 18.9% (core profit Rs 520 "
+            "crore to Rs 530 crore; direction: reported 5.0x -> core 5.3x to 5.4x: up (+0.3x to +0.4x) on P/E)") \
+        in r["relative_valuation"].finding
     assert "Check: item 'customs'" not in r["earnings_power"].finding  # adjusted, so no 'EBIT is not adjusted' Check
 
 
@@ -319,3 +325,4 @@ def test_banned_words_inside_a_filing_quote_are_allowed_but_not_outside():
         check_words("“a quote” and then our own fair value words")
     with pytest.raises(ValueError):
         check_words("a target price")
+

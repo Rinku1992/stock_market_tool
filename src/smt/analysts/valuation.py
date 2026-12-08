@@ -801,8 +801,9 @@ def relative_valuation(ctx: AnalystContext) -> AnalystReport:
                 feats.update({"val_pe_core_low": mcap / hi, "val_pe_core_high": mcap / lo,
                               "val_earnings_yield_core_low": lo / mcap, "val_earnings_yield_core_high": hi / mcap})
                 one = abs(hi - lo) < 0.5e7
-                s += (f"; P/E {oo.CORE} " + (_x(mcap / hi) if one else f"{_x(mcap / hi)} to {_x(mcap / lo)}")
-                      + ", earnings yield " + (_pc(lo / mcap) if one else f"{_pc(lo / mcap)} to {_pc(hi / mcap)}")
+                rng = lambda f, a, z: f(a) if f(a) == f(z) else f"{f(a)} to {f(z)}"  # noqa: E731  (as printed)
+                s += (f"; P/E {oo.CORE} " + rng(_x, mcap / hi, mcap / lo)
+                      + ", earnings yield " + rng(_pc, lo / mcap, hi / mcap)
                       + f" (core profit {_cr(lo) if one else f'{_cr(lo)} to {_cr(hi)}'}; direction: "
                       + oo.direction(mcap / own, mcap / hi, mcap / lo, unit=_x, tol=0.05, delta=lambda d: f"{d:+.1f}x")
                       + " on P/E)")

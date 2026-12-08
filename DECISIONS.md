@@ -1207,7 +1207,8 @@ Newest at the bottom. One entry per choice, with the reason.
 - **Page wording.** "before one-off items" becomes "core (company-identified items removed)". Rows sit directly under
   the reported ones, each followed by a direction row for profit and P/E.
 - **Banned-word check skips filing quotes.** The page check for verdict words now leaves out text inside curly quotes
-  (“…”), which only the engine's filing quotes use: TITAN's own P&L line is "Fair value change of put option
+  (“…”). The engine uses them only around filing quotes checked word for word (one-off rows and forensic_notes
+  quotes): TITAN's own P&L line is "Fair value change of put option
   liability over NCI". The engine's own words are still checked (tested).
 - **confirm --raw.** A re-proposed row carries its filing date, which can be older than an earlier confirm of the same
   key, so a plain confirm would copy the old row. `confirm --entry X --raw <sha prefix>` confirms that exact proposal.
@@ -1221,3 +1222,16 @@ Newest at the bottom. One entry per choice, with the reason.
   (owner's low end appears to add back 101 x (1 - 23.8%) = 77). P/E 71.2x to 72.7x (owner about 71x to 73x). Lead ROIC
   with the customs duty gain removed 14.8% (owner about 14.7%): 15.6% is rounded on the page; unrounded lead ROIC
   x 9,016 / 9,552 gives 14.8%. Not adjusted to match.
+- **Red team (8 Dec 2026): no BLOCK items; RISK items and what was done:**
+  1. Part of TITAN's customs duty gain is not removed: the press release (p3, note c) says profits include customs duty
+     gains of 536 crore for Q2FY27 and 943 crore for H1FY27, so about 407 crore sits in the Jun 2026 quarter, inside the
+     12 months. Not stored: this filing gives no H1 or Q1 "excluding" figure, so 407 cannot pass the reconciliation
+     rule from it (the Q1 FY27 results filing is not loaded), and 943 - 536 is a sum the filing does not state. Left
+     for the owner. If removed: EBIT about Rs 8,609 crore and lead ROIC about 14.1% (page: 9,016 and 14.8%); core profit
+     would fall by 310 to 407 more. The page says only verified items are removed.
+  2. Edited tests dropped some printed-text checks: added back. test_core_profit now checks the range note ("net of the
+     12-month effective tax rate 25.0%") and the full core P/E sentence in relative_valuation.
+  3. The banned-word exemption covers every “…” span, forensic_notes quotes too: kept (both are filing quotes checked
+     word for word); this entry now says so.
+  4. "earnings yield 1.4% to 1.4%": fixed. A range is printed once when both ends print the same (TITAN now shows
+     "earnings yield 1.4%").
