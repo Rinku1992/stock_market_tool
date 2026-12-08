@@ -37,13 +37,12 @@ def test_loss_with_after_tax_stated(build):
     # profit before one-offs = 560 - (-30) = 590
     assert feat(ctx, "ep_profit_ex_one_offs") == pytest.approx(590 * CR)
     assert feat(ctx, "ep_one_offs_after_tax") == pytest.approx(-30 * CR)
-    assert ("Profit before one-off items Rs 590 crore (owners' profit Rs 560 crore minus after-tax one-offs -Rs 30 "
-            "crore).") in r["earnings_power"].finding
-    assert "labour-codes: -Rs 40 crore before tax, after tax -Rs 30 crore, booked in exceptional items, quarter to " \
-           "2025-06-30 (page 3: “a non-recurring charge of Rs 40 crore”)" in r["earnings_power"].finding
+    # v4 (8 Dec 2026): a row booked in exceptional items is a label only; the old v3 features keep their values
+    assert "labour-codes [one-time]: -Rs 40 crore before tax, after tax -Rs 30 crore, booked in exceptional items - " \
+           "label only, the filed exceptional items line is used, quarter to 2025-06-30 (results filing, page 3: " \
+           "“a non-recurring charge of Rs 40 crore”)" in r["earnings_power"].finding
+    assert feat(ctx, "ep_core_profit") == pytest.approx(560 * CR)  # filed exceptional items are 0
     assert feat(ctx, "val_pe_ex_one_offs") == pytest.approx(2800 / 590)  # 4.7x next to the reported 5.0x
-    assert "P/E before one-off items 4.7x, earnings yield 21.1% (profit before one-off items Rs 590 crore)" in \
-        r["relative_valuation"].finding
     assert feat(ctx, "val_roe_ex_one_offs") == pytest.approx(590 / 2600)  # 22.7%
     assert feat(ctx, "val_pe") == pytest.approx(5.0) and feat(ctx, "val_roe") == pytest.approx(560 / 2600)
 
@@ -55,12 +54,10 @@ def test_gain_without_after_tax_gives_a_range_by_hand(build):
     assert feat(ctx, "ep_profit_ex_one_offs_low") == pytest.approx(520 * CR)
     assert feat(ctx, "ep_profit_ex_one_offs_high") == pytest.approx(530 * CR)
     assert feat(ctx, "ep_profit_ex_one_offs") is None and feat(ctx, "ep_one_offs_after_tax") is None
-    assert "Profit before one-off items Rs 520 crore to Rs 530 crore" in r["earnings_power"].finding
-    assert "net of the 12-month effective tax rate 25.0%" in r["earnings_power"].finding
+    assert "Profit before one-off items" not in r["earnings_power"].finding  # v3 wording no longer printed
     # the higher profit gives the lower P/E: 2,800 / 530 = 5.28x, 2,800 / 520 = 5.38x
     assert feat(ctx, "val_pe_ex_one_offs_low") == pytest.approx(2800 / 530)
     assert feat(ctx, "val_pe_ex_one_offs_high") == pytest.approx(2800 / 520)
-    assert "P/E before one-off items 5.3x to 5.4x" in r["relative_valuation"].finding
 
 
 def test_two_one_offs_in_one_year(build):
@@ -80,7 +77,7 @@ def test_one_off_outside_the_12_months_is_ignored(build):
     ctx = build([oo(SEP24, 40, after=30)])  # Sep 2024 quarter: before Dec 2024
     r = earnings_power(ctx)
     assert feat(ctx, "ep_profit_ex_one_offs") is None
-    assert "One-off items: none verified in the 12 months to 2025-09-30." in r.finding
+    assert "Company-identified items: none verified in the 12 months to 2025-09-30." in r.finding
 
 
 def test_unverified_rows_are_ignored(build):
@@ -95,7 +92,7 @@ def test_five_percent_check_just_inside_and_outside(build, crore, fires):
     ctx = build([oo(JUN25, crore, after=crore * 0.75)])
     f = earnings_quality(ctx).finding
     assert feat(ctx, "eq_one_off_share") == pytest.approx(crore / 800)  # 40 / 800 = 5.0%; 41 / 800 = 5.1%
-    assert ("Check: one-off items are" in f) is fires
+    assert ("Check: company-identified items are" in f) is fires
 
 
 def test_operating_line_gives_a_check_and_ebit_is_not_changed(build):
@@ -103,7 +100,7 @@ def test_operating_line_gives_a_check_and_ebit_is_not_changed(build):
     capital_returns(base)
     ctx = build([oo(JUN25, 40, after=30, booked="cost_of_materials")], sub="op")
     r = run_all(ctx)
-    assert ("Check: one-off item 'item' (+Rs 40 crore) is booked in cost of materials, an operating line; EBIT is not "
+    assert ("Check: item 'item' (+Rs 40 crore) is booked in cost of materials, an operating line; EBIT is not "
             "adjusted for it.") in r["earnings_power"].finding
     assert feat(ctx, "val_roic") == pytest.approx(feat(base, "val_roic"))  # EBIT and ROIC unchanged
 
@@ -130,16 +127,22 @@ def test_page_rows_sit_under_the_reported_ones(build):
     from smt.report import build_page
     from smt.schema import DataGrade
     from smt.store import FeatureStore
-    ctx = build([oo(MAR25, 40)])
+    ctx = build([oo(MAR25, 40, booked="other_income")])
     store = FeatureStore()
     state = graph_run("X", AS_OF, store, lake=ctx.lake, instrument_id=ISIN, grade_fn=lambda c: DataGrade.B,
                       desks={"equity_research": [earnings_power, relative_valuation, capital_returns, earnings_quality]})
     rows = [(r.group, r.label, r.value) for r in build_page(state, store, "abc").rows]
     labels = [lab for _, lab, _ in rows]
-    assert labels[labels.index("Reported profit") + 1] == "Owners' profit before one-off items"
-    assert labels[labels.index("P/E") + 1] == "P/E before one-off items"
-    assert labels[labels.index("ROE") + 1] == "ROE before one-off items"
-    assert ("Price", "P/E before one-off items", "5.3x to 5.4x") in rows
+    assert labels[labels.index("Reported profit") + 1] == "Owners' profit, core (company-identified items removed)"
+    assert labels[labels.index("Reported profit") + 2] == "Direction: owners' profit, reported -> core"
+    assert labels[labels.index("P/E") + 1] == "P/E, core (company-identified items removed)"
+    assert labels[labels.index("P/E") + 2] == "Direction: P/E, reported -> core"
+    assert labels[labels.index("ROE") + 1] == "ROE, core (company-identified items removed)"
+    # 560 - 40 = 520 and 560 - 30 = 530: P/E 2,800 / 530 = 5.3x to 2,800 / 520 = 5.4x
+    assert ("Price", "P/E, core (company-identified items removed)", "5.3x to 5.4x") in rows
+    assert ("Price", "Direction: P/E, reported -> core", "5.0x -> 5.3x to 5.4x: up") in rows
+    assert ("Cash", "Direction: owners' profit, reported -> core", "Rs 560 crore -> Rs 520 crore to Rs 530 crore: down") \
+        in rows
     assert [c for c in state["review"].checks if c.status == "fail"] == []
 
 
@@ -193,7 +196,8 @@ def test_a_row_published_after_as_of_is_not_used(build):
 def test_profit_missing_is_not_computed(build):
     ctx = build([oo(JUN25, 40, after=30)], skip=("dec24",))  # Dec 2024 quarter not loaded
     r = earnings_power(ctx)
-    assert "Profit before one-off items: not computed (owners' profit missing for the 12 months)." in r.finding
+    assert "Core profit (company-identified items removed): not computed (owners' profit missing for the 12 months)." \
+        in r.finding
     assert feat(ctx, "ep_profit_ex_one_offs") is None
 
 
@@ -208,6 +212,6 @@ def test_exceptional_rows_that_do_not_match_the_filed_exceptional_items_give_a_c
     # the made-up filings file exceptional items of 0 every quarter; a -40 row booked there does not match
     ctx = build([oo(JUN25, -40, after=-30)])
     f = earnings_power(ctx).finding
-    assert ("Check: one-off items booked in exceptional items (-Rs 40 crore) differ from the exceptional items filed "
-            "for the 12 months to 2025-09-30 (+Rs 0 crore)") in f
-    assert "Only verified one-off items are removed" in f
+    assert ("Check: items labelled as exceptional (-Rs 40 crore) differ from the exceptional items filed for the 12 "
+            "months to 2025-09-30 (+Rs 0 crore)") in f
+    assert "Only verified company-identified items are removed" in f

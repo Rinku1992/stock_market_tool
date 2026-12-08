@@ -54,6 +54,8 @@ def _cr(v):
     return f"Rs {v / 1e7:,.0f} crore"
 
 
+CORE_WORDS = "verified company-identified items removed; filed exceptional items as the line"
+
 FMT = {
     "cr": _cr,
     "pct": lambda v: f"{v:.1%}",
@@ -171,17 +173,31 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
             f = FMT[fmt]
             rows.append(Row(group, label, f"{f(lo)} to {f(hi)} (base {f(b)})", basis, (low, base, high), fmt))
 
-    def add_one_off(group, label, name, fmt, basis):
-        """Only when the feature exists (a stock with no one-off rows keeps its page as it was): a value, or a range."""
-        x, lo, hi = feat(name), feat(name + "_low"), feat(name + "_high")
+    def add_core(group, label, exact, low, high, fmt, basis):
+        """Only when a feature exists (a stock with no one-off rows keeps its page as it was): a value, or a range."""
+        x, lo, hi = feat(exact) if exact else None, feat(low), feat(high)
         f = FMT[fmt]
         if x is not None:
-            rows.append(Row(group, label, f(x), basis, (name,), fmt))
+            rows.append(Row(group, label, f(x), basis, (exact,), fmt))
         elif lo is not None and hi is not None:
-            rows.append(Row(group, label, f"{f(lo)} to {f(hi)}", basis + "; range: after-tax amount not stated",
-                            (name + "_low", name + "_high"), fmt))
+            one = f(lo) == f(hi)
+            rows.append(Row(group, label, f(lo) if one else f"{f(lo)} to {f(hi)}",
+                            basis + ("" if one else "; range: after-tax amount not stated"), (low, high), fmt))
 
-    oo_basis = f"{m12}, verified one-off items removed" if q_end else "verified one-off items removed"
+    def add_direction(group, label, reported, exact, low, high, fmt):
+        """Reported and core side by side with the sign of the change."""
+        r = feat(reported)
+        lo, hi = (feat(exact), feat(exact)) if exact and feat(exact) is not None else (feat(low), feat(high))
+        if None in (r, lo, hi):
+            return
+        f = FMT[fmt]
+        tol = 0.5e7 if fmt == "cr" else 0.0005 if fmt == "pct" else 0.05
+        sign = lambda v: "up" if v - r > tol else "down" if v - r < -tol else "unchanged"  # noqa: E731
+        way = sign(lo) if sign(lo) == sign(hi) else f"{sign(lo)} to {sign(hi)}"
+        core = f(lo) if f(lo) == f(hi) else f"{f(lo)} to {f(hi)}"
+        rows.append(Row(group, label, f"{f(r)} -> {core}: {way}", "reported -> core", (reported, low, high), fmt))
+
+    core_basis = f"{m12}, {CORE_WORDS}" if q_end else CORE_WORDS
 
     # 0. business mix (segments from the results filings; reconciled quarters only)
     bm = text.get("business_model", "")
@@ -213,8 +229,11 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
     # 2. cash
     add("Cash", "Reported profit", "val_profit_ttm", "cr", m12, "reported profit")
     own_ttm = feat("val_owners_profit_ttm")
-    add_one_off("Cash", "Owners' profit before one-off items", "ep_profit_ex_one_offs", "cr",
-                oo_basis + (f", from owners' profit {_cr(own_ttm)}" if own_ttm is not None else ""))
+    add_core("Cash", "Owners' profit, core (company-identified items removed)", "ep_core_profit", "ep_core_profit_low",
+             "ep_core_profit_high", "cr", core_basis + (f", from owners' profit {_cr(own_ttm)}" if own_ttm is not None
+                                                        else ""))
+    add_direction("Cash", "Direction: owners' profit, reported -> core", "val_owners_profit_ttm", "ep_core_profit",
+                  "ep_core_profit_low", "ep_core_profit_high", "cr")
     add("Cash", "Core profit (before exceptional items)", "val_core_profit_ttm", "cr", m12, "core profit")
     if not lender:
         add("Cash", "Free cash flow", "val_fcf_ttm", "cr", cf_how or "", "cash flow")
@@ -223,6 +242,9 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
     eq = f"12 months to {q_end}" if q_end else ""
     add("Cash", "Exceptional items / profit before tax", "eq_exceptional_share", "spct", eq, "exceptional items:")
     add("Cash", "Other income / profit before tax", "eq_other_income_share", "pct", eq, "other income:")
+    if feat("eq_other_income_share_adj") is not None:
+        add("Cash", "Other income / profit before tax, non-operating items filed inside it left out",
+            "eq_other_income_share_adj", "pct", eq)
     add("Cash", "Effective tax rate (standard company rate about 25%, not verified)", "eq_tax_rate", "pct", eq,
         "tax rate:")
     if not lender:
@@ -234,7 +256,8 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
     # 3. returns
     if lender:
         add("Returns", "ROE", "val_roe", "pct", m12, "ROE")
-        add_one_off("Returns", "ROE before one-off items", "val_roe_ex_one_offs", "pct", oo_basis)
+        add_core("Returns", "ROE, core (company-identified items removed)", "val_roe_core", "val_roe_core_low",
+                 "val_roe_core_high", "pct", core_basis)
         add("Returns", "Return on assets", "val_roa", "pct", m12)
         add("Returns", "Credit cost", "val_credit_cost_ttm", "cr", m12, "credit cost")
         add_range("Returns", "Cost of equity", "val_cost_of_equity", "val_cost_of_equity_low", "val_cost_of_equity_high",
@@ -248,10 +271,17 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
         add("Returns", "ROIC including leases", "val_roic_incl_leases", "pct", f"{m12}; {bs_how}" if bs_how else m12,
             "leases:")
         add("Returns", "ROIC before leases", "val_roic", "pct", f"{m12}; {bs_how}" if bs_how else m12, "invested capital")
+        if feat("val_ebit_ex_items") is not None:
+            add("Returns", "EBIT", "val_ebit_ttm", "cr", m12)
+            add("Returns", "EBIT, items excluded by management removed", "val_ebit_ex_items", "cr",
+                f"{m12}, management_excluded items inside operating profit taken out")
+            add("Returns", "Lead ROIC, items excluded by management removed", "val_roic_ex_items", "pct",
+                f"{m12}; same invested capital and tax rate as the lead ROIC")
         if realty:
             add("Returns", "EBIT excluding other income", "val_ebit_ex_oi_ttm", "cr", m12)
         add("Returns", "ROE", "val_roe", "pct", m12)
-        add_one_off("Returns", "ROE before one-off items", "val_roe_ex_one_offs", "pct", oo_basis)
+        add_core("Returns", "ROE, core (company-identified items removed)", "val_roe_core", "val_roe_core_low",
+                 "val_roe_core_high", "pct", core_basis)
         add_range("Returns", "Cost of equity", "val_cost_of_equity", "val_cost_of_equity_low", "val_cost_of_equity_high",
                   "pct", "", "cost of capital")
         add("Returns", "Cost of debt (before tax)", "val_cost_of_debt", "pct", m12, "cost of debt")
@@ -270,7 +300,9 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
         else:
             rows.append(Row("Price", "Enterprise value", missing("EV"), "", ("val_ev",)))
     add("Price", "P/E", "val_pe", "x", pe_basis or "", "owners' profit")
-    add_one_off("Price", "P/E before one-off items", "val_pe_ex_one_offs", "x", oo_basis)
+    add_core("Price", "P/E, core (company-identified items removed)", None, "val_pe_core_low", "val_pe_core_high", "x",
+             core_basis)
+    add_direction("Price", "Direction: P/E, reported -> core", "val_pe", None, "val_pe_core_low", "val_pe_core_high", "x")
     add("Price", "P/B", "val_pb", "x", f"owners' equity on {pb_date}" if pb_date else "", "owners' equity")
     if not lender:
         for name, view in (("val_ev_ebitda_incl_leases_gold", "including leases and gold on loan"),
@@ -553,7 +585,13 @@ def to_html(p: Page) -> str:
     return "\n".join(out)
 
 
+FILING_QUOTE = re.compile(r"“[^”]*”")  # a company's own words from a filing, checked word for word (one_offs.short_quote)
+
+
 def check_words(text: str) -> None:
+    """Verdict words never appear in the engine's own text. A filing quote in curly quotes is left out of the check:
+    it is the company's wording (e.g. a P&L line "Fair value change of put option liability"), not ours."""
+    text = FILING_QUOTE.sub(lambda m: "“" + "x" * (len(m.group(0)) - 2) + "”", text)
     m = BANNED.search(text)
     if m:
         raise ValueError(f"banned word on the page: {m.group(0)!r} near {text[max(0, m.start() - 60):m.end() + 60]!r}")

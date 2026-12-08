@@ -1156,3 +1156,68 @@ Newest at the bottom. One entry per choice, with the reason.
   4. agent_tree and BLUEPRINT still said one-off items were to come: fixed.
   5. "Owners' profit before one-off items" sat under "Reported profit", which includes minorities: its basis now
      names the owners' profit it starts from (TITAN: Rs 7,033 crore, the same as reported).
+
+## Core profit, second version: three classes of company-identified items (8 Dec 2026)
+
+- **Lesson: the first rule moved the number the wrong way.** v3 stored an item only if the filing called it one-time.
+  For TITAN that removed a Rs 101 crore charge and kept two gains (Rs 671 crore and Rs 536 crore), so the "adjusted"
+  P/E went down (61.3x to 60.4x) when cleaning the profit should have pushed it up (to 71.2x to 72.7x). A rule that
+  only accepts one wording sees only the items companies like to call one-time (mostly charges). The page now prints a
+  direction line (reported -> core, with the sign) so a reader sees at once which way an adjustment moved.
+- **Three classes (owner's rule).** one_time: the filing calls it one-time, non-recurring or exceptional.
+  non_operating: the company calls it non-operational, or it is a fair value or remeasurement gain or loss on its own
+  line outside operating profit. management_excluded: the company's own results release removes it from operating
+  profit or EBIT, and it is booked inside an operating line. The engine does not judge: it stores the class, the
+  company's quote, the document (results notes or press release), the line booked in and the line the filed XBRL puts
+  it in, and prints all of it. Code checks the class words in the quote (smt.sources.owner_review.CLASS_WORDS).
+- **report_facts schema v4**: one_off_class, document, xbrl_line (nullable, added). Moved like v2 and v3: backup
+  `data/lake_backup_2026-12-08` (2,911 files, identical), scratch rebuild first, then the real lake: 65 raw files,
+  103 rows before and after, 0 differences; the v3 folder is unchanged (checksum of its files 400fffbc… before and
+  after). A v3 payload parses byte for byte as before (tested); a row with no class counts as one_time, since v3
+  stored only rows the filing called one-time or non-recurring.
+- **Reconciliation rule.** A management_excluded row is confirmed only if a reconciliation in the filing proves the
+  amount: a stated "excluding" figure equals the reported figure minus the items, within Rs 2 crore; both figures'
+  quotes must be on their pages word for word with the number in the quote, this row's amount must be one of the items,
+  and the reported figure must match the filed XBRL figure within Rs 1 crore when it is loaded. The quote alone is not
+  enough (PDF text can be garbled: "af ,536 crares"). Printed on the row's check note.
+- **After-tax amount from a stated tie.** When the release states profit after tax excluding an item, after tax =
+  reported profit after tax - that figure (both quotes checked). Given as `--ties` (JSON) on `smt.report_facts oneoff`.
+- **Exceptional items rule.** The filed quarterly exceptional items line gives the amount and the timing. A row booked in
+  exceptional items is a label and explanation only and is never removed again. This drops the year-end timing problem
+  of the labour codes row (it no longer moves any number). The guard stays: a Check when the labelled rows differ from
+  the filed line for the 12 months by more than Rs 1 crore.
+- **Core profit** (earnings_power) = reported owners' profit - filed exceptional items (before tax effect, as the
+  existing core profit does) - after-tax amounts of the verified rows in the 12 months not booked in exceptional items.
+  Range when an after-tax amount is not stated (full pre-tax amount, or net of the 12-month effective tax rate). Filed
+  exceptional items missing for a quarter: not computed (missing is never zero).
+- **EBIT and lead ROIC with items excluded by management removed** (capital_returns): EBIT - the pre-tax
+  management_excluded rows inside operating lines; ROIC on the same invested capital and tax rate as the lead view.
+  non_operating rows that the filed XBRL puts inside other income are already out of EBIT (EBIT takes other income
+  out), so they are not taken out again; a non_operating row on its own line with no XBRL line known gives a Check.
+- **Reverse valuation maths unchanged.** A Check says the amount of management_excluded items inside NOPAT and that
+  implied growth is understated (a gain) or overstated (a loss).
+- **Other income share (earnings_quality).** eq_other_income_share_adj leaves out non_operating rows the filed XBRL puts
+  inside other income (profit before tax unchanged), and the other income Check uses it when it exists. The old
+  feature keeps the filed share. The 5% company-identified items Check uses all three classes.
+- **Feature names.** New: ep_core_profit (_low, _high), val_pe_core_low / _high, val_earnings_yield_core_low / _high,
+  val_roe_core (_low, _high), val_ebit_ex_items, val_roic_ex_items, eq_other_income_share_adj. val_pe_core already
+  existed (core P/E before exceptional items, 60.4x for TITAN), so it keeps that meaning and value, and the new core
+  P/E is stored only as _low and _high (equal when exact). The v3 features (ep_profit_ex_one_offs, val_pe_ex_one_offs,
+  val_roe_ex_one_offs, …) keep their old values: computed by the v3 rule on one_time rows only, no longer printed.
+- **Page wording.** "before one-off items" becomes "core (company-identified items removed)". Rows sit directly under
+  the reported ones, each followed by a direction row for profit and P/E.
+- **Banned-word check skips filing quotes.** The page check for verdict words now leaves out text inside curly quotes
+  (“…”), which only the engine's filing quotes use: TITAN's own P&L line is "Fair value change of put option
+  liability over NCI". The engine's own words are still checked (tested).
+- **confirm --raw.** A re-proposed row carries its filing date, which can be older than an earlier confirm of the same
+  key, so a plain confirm would copy the old row. `confirm --entry X --raw <sha prefix>` confirms that exact proposal.
+  Used once: the TITAN labour codes row, re-proposed with class one_time and document results_notes.
+- **TITAN rows confirmed on the owner's behalf** (every check passed): nci-put-option +671 (non_operating, results notes
+  p18, own line, XBRL other income; after tax 2,393 - 1,722 = 671); customs-duty +536 (management_excluded, press
+  release p4, operating profit; reconciliation 3,000 - 671 - 536 = 1,793 = stated profit before tax excluding them,
+  difference 0; the filed XBRL profit before tax is 3,001); labour-codes -101 (one_time, results notes p17, label only).
+- **Hand sums vs ours.** Owner's core profit about Rs 5,900 to 6,055 crore; ours Rs 5,927 to 6,055 crore. The low end
+  differs because the filed exceptional items (-101) are added back before tax, as the existing core profit does
+  (owner's low end appears to add back 101 x (1 - 23.8%) = 77). P/E 71.2x to 72.7x (owner about 71x to 73x). Lead ROIC
+  with the customs duty gain removed 14.8% (owner about 14.7%): 15.6% is rounded on the page; unrounded lead ROIC
+  x 9,016 / 9,552 gives 14.8%. Not adjusted to match.

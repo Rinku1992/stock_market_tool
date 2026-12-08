@@ -1,13 +1,20 @@
-"""One-off items from results filing notes (report_facts item one_off_item, owner-entered, verified rows only).
+"""Company-identified items from results filings (report_facts item one_off_item, owner-entered, verified rows only).
 
-Shared by earnings_power, relative_valuation, capital_returns and earnings_quality. Code only, no LLM.
+Shared by earnings_power, relative_valuation, capital_returns, reverse_valuation and earnings_quality. Code only, no LLM.
 
 - A row: quarter end (fiscal_year_end), amount before tax (value: + gain, - loss), after-tax amount only when the
-  filing states it (after_tax_value), where it is booked (booked_in), quote and page.
-- Profit before one-off items = reported owners' profit - the after-tax one-offs in the 12 months.
+  filing states it (after_tax_value), where it is booked (booked_in), where the filed XBRL puts it (xbrl_line), the
+  class (one_time, non_operating, management_excluded), the document (results notes or press release), quote and page.
+- Core profit (v4, 8 Dec 2026) = reported owners' profit - the filed exceptional items (before tax effect, as before)
+  - the after-tax amounts of the verified rows in the 12 months that are NOT booked in exceptional items. A row booked
+  in exceptional items is a label and explanation only: the filed quarterly exceptional items line gives the amount
+  and the timing, so it is never removed twice.
 - When an after-tax amount is not stated, a range: one case removes the full pre-tax amount (no tax on it), the other
   removes amount x (1 - the 12-month effective tax rate). low and high are the smaller and larger profit.
-- EBIT, ROIC, EV and the reverse valuation are not changed by one-offs (owner's rule, 7 Dec 2026).
+- EBIT and lead ROIC "with the items removed" take out management_excluded rows booked inside operating lines (pre-tax).
+  EBIT, ROIC, EV and the reverse valuation maths themselves are not changed.
+- adjust() is the v3 rule (7 Dec 2026), kept so the old features keep their old values: one_time rows only, every row
+  removed, filed exceptional items not used.
 """
 
 from dataclasses import dataclass, field
@@ -81,6 +88,96 @@ def adjust(profit: float | None, rows: list[dict], end: date, tax_rate: float | 
     return a
 
 
+CLASS_LABEL = {"one_time": "one-time", "non_operating": "non-operating", "management_excluded": "excluded by management"}
+DOC_LABEL = {"results_notes": "results notes", "press_release": "press release"}
+CORE = "core (company-identified items removed)"
+
+
+def cls(r: dict) -> str:
+    """A v3 row (no class) was stored only when the filing called it one-time or non-recurring."""
+    return r.get("one_off_class") or "one_time"
+
+
+def v3_rows(rows: list[dict]) -> list[dict]:
+    return [r for r in rows if cls(r) == "one_time"]
+
+
+def is_label(r: dict) -> bool:
+    return r["booked_in"] == "exceptional_items"
+
+
+@dataclass
+class Core:
+    rows: list[dict]  # every verified row in the 12 months
+    removed: list[dict] = field(default_factory=list)  # rows removed here (not booked in exceptional items)
+    labels: list[dict] = field(default_factory=list)  # rows booked in exceptional items: label only
+    exceptional: float | None = None  # filed exceptional items, 12 months (signed)
+    exact: float | None = None
+    low: float | None = None
+    high: float | None = None
+    why: str | None = None
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def done(self) -> bool:
+        return self.exact is not None or (self.low is not None and self.high is not None)
+
+    @property
+    def lo_hi(self) -> tuple[float, float] | None:
+        if self.exact is not None:
+            return self.exact, self.exact
+        return (self.low, self.high) if self.done else None
+
+
+def core(profit: float | None, rows: list[dict], end: date, tax_rate: float | None,
+         filed_exceptional: float | None) -> Core:
+    """Core profit for the 12 months to `end` (owners' profit; the rows outside the 12 months are ignored)."""
+    q = set(window(end))
+    mine = sorted((r for r in rows if r["fiscal_year_end"] in q), key=lambda r: (r["fiscal_year_end"], r["entry_ref"] or ""))
+    c = Core(mine, [r for r in mine if not is_label(r)], [r for r in mine if is_label(r)], filed_exceptional)
+    if profit is None:
+        c.why = "owners' profit missing for the 12 months"
+        return c
+    if filed_exceptional is None:
+        c.why = "exceptional items not filed for all 4 quarters"
+        return c
+    stated = [r for r in c.removed if r["after_tax_value"] is not None]
+    unstated = [r for r in c.removed if r["after_tax_value"] is None]
+    base = profit - filed_exceptional - sum(r["after_tax_value"] for r in stated)
+    if not unstated:
+        c.exact = base
+        return c
+    if tax_rate is None:
+        c.why = "an after-tax amount is not stated and the 12-month effective tax rate is not computed"
+        return c
+    full = base - sum(r["value"] for r in unstated)
+    taxed = base - sum(r["value"] * (1 - tax_rate) for r in unstated)
+    c.low, c.high = min(full, taxed), max(full, taxed)
+    c.notes.append(f"after-tax amount not stated for {len(unstated)} item(s): range from removing the full pre-tax "
+                   f"amount to removing it net of the 12-month effective tax rate {tax_rate:.1%}")
+    return c
+
+
+def operating_removed(rows: list[dict], end: date) -> list[dict]:
+    """management_excluded rows in the 12 months booked inside an operating line: taken out of EBIT (pre-tax)."""
+    q = set(window(end))
+    return [r for r in rows if r["fiscal_year_end"] in q and cls(r) == "management_excluded"
+            and r["booked_in"] not in NON_OPERATING_BOOKED_IN]
+
+
+def direction(reported: float, lo: float, hi: float, unit=None, tol: float = 0.5e7, delta=None) -> str:
+    """Reported and core side by side with the sign of the change (default: Rs crore)."""
+    unit, delta = unit or cr, delta or signed
+
+    def sign(x):
+        return "up" if x - reported > tol else "down" if x - reported < -tol else "unchanged"
+    s_lo, s_hi = sign(lo), sign(hi)
+    way = s_lo if s_lo == s_hi else f"{s_lo} to {s_hi}"
+    one = abs(hi - lo) <= tol
+    return (f"reported {unit(reported)} -> core {unit(lo) if one else f'{unit(lo)} to {unit(hi)}'}: {way} "
+            f"({delta(lo - reported)}{'' if one else f' to {delta(hi - reported)}'})")
+
+
 def cr(v: float) -> str:
     return f"Rs {v / 1e7:,.0f} crore"
 
@@ -94,22 +191,41 @@ def short_quote(q: str | None) -> str:
     return "“" + (q if len(q) <= QUOTE_CHARS else q[:QUOTE_CHARS] + "…") + "”"
 
 
+def _line(x: str | None) -> str:
+    return (x or "?").replace("_", " ")
+
+
 def describe(rows: list[dict]) -> str:
-    """Each one-off with its quarter, amount, line and the filing's own words."""
+    """Each item with its class, quarter, amount, line, document and the company's own words."""
     out = []
     for r in rows:
         at = f", after tax {signed(r['after_tax_value'])}" if r["after_tax_value"] is not None else \
             ", after tax not stated"
-        out.append(f"{r['entry_ref']}: {signed(r['value'])} before tax{at}, booked in "
-                   f"{(r['booked_in'] or '?').replace('_', ' ')}, quarter to {r['fiscal_year_end']} (page {r['page']}: "
+        xb = f" (filed XBRL: {_line(r.get('xbrl_line'))})" if r.get("xbrl_line") else ""
+        lab = " - label only, the filed exceptional items line is used" if is_label(r) else ""
+        doc = DOC_LABEL.get(r.get("document"), "results filing")
+        out.append(f"{r['entry_ref']} [{CLASS_LABEL[cls(r)]}]: {signed(r['value'])} before tax{at}, booked in "
+                   f"{_line(r['booked_in'])}{xb}{lab}, quarter to {r['fiscal_year_end']} ({doc}, page {r['page']}: "
                    f"{short_quote(r['quote'])})")
     return "; ".join(out)
 
 
 def operating_checks(rows: list[dict]) -> list[str]:
-    return [f"Check: one-off item '{r['entry_ref']}' ({signed(r['value'])}) is booked in "
-            f"{(r['booked_in'] or '?').replace('_', ' ')}, an operating line; EBIT is not adjusted for it."
-            for r in rows if r["booked_in"] not in NON_OPERATING_BOOKED_IN]
+    """Rows inside EBIT that EBIT is not adjusted for (management_excluded rows are taken out of 'EBIT with the
+    items removed' instead), and non-operating rows whose XBRL line is an operating one or not known."""
+    out = []
+    for r in rows:
+        if r["booked_in"] not in NON_OPERATING_BOOKED_IN and cls(r) != "management_excluded":
+            out.append(f"Check: item '{r['entry_ref']}' ({signed(r['value'])}) is booked in {_line(r['booked_in'])}, an "
+                       "operating line; EBIT is not adjusted for it.")
+        elif r["booked_in"] == "own_line":
+            if r.get("xbrl_line") is None:
+                out.append(f"Check: item '{r['entry_ref']}' ({signed(r['value'])}) is on its own line; where the filed "
+                           "XBRL puts it is not stated, so EBIT may include it.")
+            elif r["xbrl_line"] not in NON_OPERATING_BOOKED_IN:
+                out.append(f"Check: item '{r['entry_ref']}' ({signed(r['value'])}) is filed in XBRL in "
+                           f"{_line(r['xbrl_line'])}, an operating line, so EBIT includes it.")
+    return out
 
 
 def tax_rate(fin, end: date) -> float | None:

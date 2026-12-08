@@ -44,22 +44,41 @@ never does maths. Rules here are fixed before they are run on outcomes (see DECI
 - EBIT = profit before tax and exceptional items + finance costs - other income.
 - A loss means no P/E. Negative EBITDA means EV/EBITDA is "not meaningful".
 
-## One-off items (stage B, 7 Dec 2026)
+## Core profit: company-identified items (stage B; 7 Dec 2026, second version 8 Dec 2026)
 
-- Source: report_facts item `one_off_item`, owner-entered from the notes to a results filing (quarter end, amount
-  before tax, + gain, - loss; the after-tax amount only when the filing states it; where it is booked; exact quote and
-  page). Stored as proposed (not verified); confirmed only when the quote is on the page word for word, the amount is
-  in the quote, the quote itself calls it one-time or non-recurring, and, when booked in other income, it is not
-  larger than that quarter's other income. An item the filing does not clearly call one-time or non-recurring is not
-  stored.
-- Profit before one-off items (12 months) = reported owners' profit - the after-tax one-offs in those 4 quarters.
-  When an after-tax amount is not stated: a range. One end removes the full pre-tax amount (no tax on it), the other
-  removes amount x (1 - 12-month effective tax rate); low and high are the smaller and larger profit.
-- Used for: P/E and earnings yield before one-off items (relative_valuation, next to the reported P/E); ROE before
-  one-off items (capital_returns); one-off items as a share of 12-month profit before tax (earnings_quality, sum of
-  the absolute pre-tax amounts; Check above 5%, starting value).
-- Not changed: EBIT, ROIC, EV and the reverse valuation. A one-off booked in an operating line (not other income, not
-  exceptional items) gives a Check line and EBIT is not adjusted in this step.
+- Source: report_facts item `one_off_item`, owner-entered from a results filing (quarter end, amount before tax,
+  + gain, - loss; the after-tax amount only when the filing states it, or worked out from a stated profit after tax
+  excluding the item; the line booked in; the line the filed XBRL puts it in; exact quote and page). Stored as
+  proposed (not verified); confirmed only when every code check passes.
+- Three classes, each with the company's own words as the quote; the engine stores and prints the class, the quote,
+  the document (results notes or press release) and the line, it does not judge:
+  - one_time: the filing calls it one-time, non-recurring or exceptional;
+  - non_operating: the company calls it non-operational, or it is a fair value or remeasurement gain or loss on its own
+    line outside operating profit;
+  - management_excluded: the company's results release removes it from operating profit or EBIT, and it is booked
+    inside an operating line. Confirmed only when a reconciliation in the filing proves the amount: a stated
+    "excluding" figure = reported figure - the items, within Rs 2 crore (the quote alone is not enough).
+- Checks for every row: the quote is on the page word for word; the amount is in the quote; the class words are in the
+  quote; booked in (or filed in XBRL inside) other income: not larger than that quarter's other income.
+- Exceptional items: the filed quarterly exceptional items line gives the amount and the timing. A row booked in
+  exceptional items is a label and explanation only, never removed again. Check when the labels and the filed line
+  differ for the 12 months by more than Rs 1 crore.
+- Core profit (company-identified items removed), 12 months = reported owners' profit - filed exceptional items
+  (before tax effect) - the after-tax amounts of the other verified rows in those 4 quarters. When an after-tax amount
+  is not stated: a range. One end removes the full pre-tax amount (no tax on it), the other removes amount x
+  (1 - 12-month effective tax rate); low and high are the smaller and larger profit.
+- Used for: P/E and earnings yield on core profit (relative_valuation), ROE on core profit (capital_returns), each
+  directly under the reported one, with a direction row (reported -> core, up or down). EBIT and lead ROIC with
+  management_excluded items inside operating lines removed (pre-tax; same invested capital and tax rate), under the
+  lead figures. Other income share leaving out non_operating rows the filed XBRL puts inside other income
+  (earnings_quality; its Check uses this share). Company-identified items (all three classes) as a share of 12-month
+  profit before tax (sum of the absolute pre-tax amounts; Check above 5%, starting value).
+- Not changed: the reported EBIT, ROIC, EV, and the reverse valuation maths. The reverse valuation adds a Check when
+  NOPAT includes a management_excluded item (the amount, and that implied growth is understated for a gain). A row in
+  an operating line that is not management_excluded gives a Check (EBIT not adjusted).
+- Example, TITAN, 12 months to Sep 2026 (page as of 9 Dec 2026): owners' profit Rs 7,033 crore; filed exceptional
+  items -101; NCI put option gain +671 (after tax 671); customs duty gain +536 (after tax not stated, tax rate 23.8%):
+  core profit Rs 5,927 to 6,055 crore, P/E 61.3x reported, 71.2x to 72.7x core.
 
 ## Cost of capital (stage C step 1)
 
@@ -120,6 +139,6 @@ Banks, insurers and holding companies get their own rules later.
 | Stage | Builds | Status |
 |---|---|---|
 | A | earnings power, capital returns, relative valuation; lender and real estate rules; split, basis and loss traps | Built 13 Nov 2026 |
-| B | accounting adjustments: clean-up of exceptional and one-off items, lease liabilities and R&D from annual reports | Leases and R&D built 20 Nov 2026 (facts extracted and reviewed for TCS, TITAN); gold on loan and R&D materiality built 20 Nov 2026; one-off items built 7 Dec 2026 (profit, P/E, earnings yield and ROE before one-off items; EBIT not adjusted) |
+| B | accounting adjustments: clean-up of exceptional and one-off items, lease liabilities and R&D from annual reports | Leases and R&D built 20 Nov 2026 (facts extracted and reviewed for TCS, TITAN); gold on loan and R&D materiality built 20 Nov 2026; one-off items built 7 Dec 2026; core profit second version 8 Dec 2026 (three classes of company-identified items, reconciliation rule, exceptional items from the filed line; core profit, P/E, earnings yield and ROE; EBIT and lead ROIC with items excluded by management removed) |
 | C | reverse valuation: growth and returns the price implies; multiples against own history and peers | Step 1 built 23 Nov 2026: cost of capital (owner-entered inputs) and ROIC against it. Step 2 built 23 Nov 2026: no-growth share, implied growth (10 and 15 years), lenders' implied ROE. Multiples against history and peers planned |
 | D | value range and margin of safety; first directional views, only after a backtest | Value range built 30 Nov 2026: what-if table by growth case and WACC (lenders: lasting ROE and cost of equity), owner scenarios with margin of safety against the bear case. Directional views planned (only after a backtest) |
