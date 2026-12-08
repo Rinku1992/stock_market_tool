@@ -251,7 +251,8 @@ REPORT_FACT_ITEMS = frozenset({
 # (given by the owner, never guessed). value is absolute INR, converted by code from the stated unit.
 REPORT_FACTS = Dataset(
     name="report_facts",
-    version=3,  # v2 (1 Dec 2026): value_text added; v3 (7 Dec 2026): entry_ref, after_tax_value, booked_in (one-offs)
+    version=4,  # v2 (1 Dec 2026): value_text added; v3 (7 Dec 2026): entry_ref, after_tax_value, booked_in (one-offs);
+    # v4 (8 Dec 2026): one_off_class, document, xbrl_line (one-offs)
     fields=(
         _f("instrument_id", pa.string()),
         _f("fiscal_year_end", pa.date32()),
@@ -268,16 +269,27 @@ REPORT_FACTS = Dataset(
         _f("entry_ref", pa.string(), required=False),
         _f("after_tax_value", pa.float64(), required=False),  # v3: one_off_item, INR, only when the filing states it
         _f("booked_in", pa.string(), required=False),  # v3: one_off_item, the P&L line it is booked in
+        _f("one_off_class", pa.string(), required=False),  # v4: one_off_item, one of ONE_OFF_CLASSES
+        _f("document", pa.string(), required=False),  # v4: one_off_item, where the quote is (ONE_OFF_DOCUMENTS)
+        _f("xbrl_line", pa.string(), required=False),  # v4: one_off_item, the line the filed XBRL puts it in, if known
     ),
     key=("instrument_id", "fiscal_year_end", "item", "entry_ref", "published_at"),
     partition_by="fiscal_year_end",
     enums=(("item", REPORT_FACT_ITEMS),),
-    added_nullable=("value_text", "entry_ref", "after_tax_value", "booked_in"),
+    added_nullable=("value_text", "entry_ref", "after_tax_value", "booked_in", "one_off_class", "document", "xbrl_line"),
 )
-# where a one_off_item is booked. Operating lines (not other income, not exceptional) give a Check: EBIT is not adjusted.
-BOOKED_IN = frozenset({"other_income", "exceptional_items", "other_expenses", "cost_of_materials", "employee_cost",
-                       "revenue"})
-NON_OPERATING_BOOKED_IN = frozenset({"other_income", "exceptional_items"})
+# where a one_off_item is booked. own_line = its own P&L line outside operating profit; operating_profit = inside
+# operating profit, the line not named by the filing. Operating lines (not in NON_OPERATING_BOOKED_IN) are inside EBIT.
+BOOKED_IN = frozenset({"other_income", "exceptional_items", "own_line", "other_expenses", "cost_of_materials",
+                       "employee_cost", "revenue", "operating_profit"})
+NON_OPERATING_BOOKED_IN = frozenset({"other_income", "exceptional_items", "own_line"})
+# v4 (8 Dec 2026), owner's three classes; the engine stores the class with the company's own words, it does not judge.
+#   one_time: the filing calls it one-time, non-recurring or exceptional
+#   non_operating: the company calls it non-operational, or a fair value / remeasurement gain or loss on its own line
+#   management_excluded: the company's results release removes it from operating profit or EBIT; booked inside an
+#     operating line; confirmed only when a reconciliation in the filing proves the amount
+ONE_OFF_CLASSES = frozenset({"one_time", "non_operating", "management_excluded"})
+ONE_OFF_DOCUMENTS = frozenset({"results_notes", "press_release"})
 
 CALL_SOURCE_KINDS = frozenset({"analyst", "desk", "verdict"})
 HORIZONS = frozenset({"short", "mid", "long"})

@@ -107,6 +107,22 @@ def earnings_quality(ctx: AnalystContext) -> AnalystReport:
                           if x > lim["other_income_share"] else None))
     rows, any_rows = oo.load_one_offs(ctx.lake, ctx.instrument_id, ctx.as_of)
     mine = oo.adjust(None, rows, q, None).rows if any_rows else []
+    in_oi = [r for r in mine if oo.cls(r) == "non_operating"
+             and (r.get("xbrl_line") or r["booked_in"]) == "other_income"]
+    oi_now = ttm(q, "other_income")
+    if in_oi and oi_now is not None:
+        out = sum(r["value"] for r in in_oi)
+        x = share(oi_now - out, pbt)
+        if x is not None:
+            feats["eq_other_income_share_adj"] = x
+            parts.append(f"Other income leaving out non-operating items the filed XBRL puts inside it "
+                         f"({', '.join(r['entry_ref'] for r in in_oi)}, {oo.signed(out)}): {_pct(x)} of profit before "
+                         f"tax (other income {oo.cr(oi_now)} - {oo.cr(out)} = {oo.cr(oi_now - out)}; profit before tax "
+                         "unchanged); the other income Check uses this share.")
+            checks[:] = [c for c in checks if not c.startswith("Check: other income is")]
+            if x > lim["other_income_share"]:
+                checks.append(f"Check: other income, leaving out non-operating items, is {_pct(x)} of profit before "
+                              f"tax, above {_pct(lim['other_income_share'])}.")
     if mine:
         gross = sum(abs(r["value"]) for r in mine)
         x = share(gross, pbt)
@@ -114,10 +130,10 @@ def earnings_quality(ctx: AnalystContext) -> AnalystReport:
             parts.append("One-off items / profit before tax: not computed (profit before tax not positive or not loaded).")
         else:
             feats["eq_one_off_share"] = x
-            parts.append(f"One-off items {_pct(x)} of profit before tax (sum of the pre-tax amounts, either sign, "
-                         f"{oo.cr(gross)}; {', '.join(r['entry_ref'] for r in mine)}).")
+            parts.append(f"Company-identified items (all three classes) {_pct(x)} of profit before tax (sum of the "
+                         f"pre-tax amounts, either sign, {oo.cr(gross)}; {', '.join(r['entry_ref'] for r in mine)}).")
             if x > lim["one_off_share"]:
-                checks.append(f"Check: one-off items are {_pct(x)} of profit before tax, above "
+                checks.append(f"Check: company-identified items are {_pct(x)} of profit before tax, above "
                               f"{_pct(lim['one_off_share'])}.")
     tax_now, tax0 = share(ttm(q, "tax"), pbt), share(ttm(prev_q, "tax"), pbt0)
     std = st["context"]["standard_tax_rate"]

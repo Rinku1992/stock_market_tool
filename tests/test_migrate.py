@@ -26,9 +26,10 @@ def _with_confirmation(tmp_path):
 V = DATASETS["report_facts"].version
 
 
-def test_report_facts_is_version_3_with_nullable_one_off_columns():
+def test_report_facts_is_version_4_with_nullable_one_off_columns():
     ds = DATASETS["report_facts"]
-    assert ds.version == 3 and ds.added_nullable == ("value_text", "entry_ref", "after_tax_value", "booked_in")
+    assert ds.version == 4 and ds.added_nullable == ("value_text", "entry_ref", "after_tax_value", "booked_in",
+                                                     "one_off_class", "document", "xbrl_line")
     assert all(ds.schema.field(c).nullable for c in ds.added_nullable)
     assert "entry_ref" in ds.key
 
@@ -36,7 +37,7 @@ def test_report_facts_is_version_3_with_nullable_one_off_columns():
 def test_old_adapters_store_value_text_empty(tmp_path):
     lake = _with_confirmation(tmp_path)
     rows = migrate._rows(lake, "report_facts", V, latest=False)
-    assert rows and all(r[c] is None for r in rows for c in ("value_text", "entry_ref", "after_tax_value", "booked_in"))
+    assert rows and all(r[c] is None for r in rows for c in DATASETS["report_facts"].added_nullable)
 
 
 def test_rebuild_into_a_copy_is_identical_and_keeps_ingested_at(tmp_path):
@@ -97,3 +98,35 @@ def test_v2_rows_move_to_v3_unchanged(tmp_path):
     migrate.rebuild(src, dst, "report_facts", 2)
     res = migrate.compare(src, dst, "report_facts", 2)
     assert res["rows before"] == res["rows after"] > 0 and res["differences"] == []
+
+
+def test_v3_rows_move_to_v4_unchanged(tmp_path):
+    """A v3 folder (rows without the v4 columns) rebuilt into v4: same rows, v3 columns compared, new columns empty."""
+    src = _with_confirmation(tmp_path / "a")
+    v4 = migrate._folder(src, "report_facts", V)
+    v3 = migrate._folder(src, "report_facts", 3)
+    for f in v4.rglob("*.parquet"):
+        t = pq.read_table(f)
+        t = t.drop([c for c in ("one_off_class", "document", "xbrl_line") if c in t.column_names])
+        out = v3 / f.relative_to(v4)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        pq.write_table(t, out)
+        f.unlink()
+    dst = Lake(tmp_path / "b")
+    migrate.rebuild(src, dst, "report_facts", 3)
+    res = migrate.compare(src, dst, "report_facts", 3)
+    assert res["rows before"] == res["rows after"] > 0 and res["differences"] == []
+
+
+def test_a_v3_one_off_payload_parses_byte_for_byte_as_before():
+    """The v3 one-off adapter payload (no class keys) gives the same row as before, with the v4 columns empty."""
+    import json
+
+    from smt.sources.owner_review import OwnerOneOff
+    d = {"instrument_id": "I", "quarter_end": "2026-03-31", "entry_ref": "labour-codes", "value_crore": "-101.0",
+         "after_tax_crore": None, "booked_in": "exceptional_items", "page": 17, "quote": "q", "why": [],
+         "other_income_crore": None, "filed_on": "2026-11-05", "pdf_file": "r.pdf", "pdf_sha256": "ab" * 32, "note": "n"}
+    r = OwnerOneOff.__new__(OwnerOneOff).parse(json.dumps(d).encode())[0]
+    assert r["check_note"] == ("proposed one-off, every check passed (quote on the page word for word, amount in the "
+                               "quote, called one-time or non-recurring); n")
+    assert (r["one_off_class"], r["document"], r["xbrl_line"]) == (None, None, None)

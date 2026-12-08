@@ -383,6 +383,7 @@ def _step2(ctx, b, s1: Step1, parts, gaps, feats) -> None:
           else " The rest is growth the price already assumes.")
     parts.append(s)
     feats["val_no_growth_share"] = share[w_base]
+    parts.extend(excluded_item_checks(ctx, lead))
 
     rows, notes, lead_cells = [], set(), []
     for view, r in lead.views.items():
@@ -414,6 +415,22 @@ def _step2(ctx, b, s1: Step1, parts, gaps, feats) -> None:
     parts.append(text)
     parts.append(_yoy(b, lead.end))
     _value_range(ctx, b, s1, nopat0, lead_cells, parts, gaps, feats)
+
+
+def excluded_item_checks(ctx, lead) -> list[str]:
+    """NOPAT here is the reported EBIT; an item the company excludes from operating profit sits inside it (maths not
+    changed, owner's rule 8 Dec 2026: a Check line only)."""
+    from smt.analysts import one_offs as oo
+    rows, any_rows = oo.load_one_offs(ctx.lake, ctx.instrument_id, ctx.as_of)
+    items = oo.operating_removed(rows, lead.end) if any_rows else []
+    if not items:
+        return []
+    total = sum(r["value"] for r in items)
+    way = "understated" if total > 0 else "overstated"
+    return [f"Check: NOPAT includes items excluded by management ({', '.join(r['entry_ref'] for r in items)}, "
+            f"{oo.signed(total)} before tax, about {oo.signed(total * (1 - lead.tax_rate))} after tax at "
+            f"{lead.tax_rate:.0%}); a {'gain raises' if total > 0 else 'loss lowers'} today's NOPAT, so the implied growth is "
+            f"{way}."]
 
 
 def _price_flags(s1: Step1, b, parts) -> None:
