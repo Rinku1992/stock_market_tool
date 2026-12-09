@@ -8,6 +8,13 @@
     SMT_LLM_DRY_RUN=1 python -m smt.report_facts items TCS data/annual_reports/TCS_FY26.pdf --fy-end 2026-03-31 \
         --pages 225,227,228 --filed-on YYYY-MM-DD
 
+    SMT_LLM_DRY_RUN=1 python -m smt.report_facts geography TCS data/annual_reports/TCS_FY26.pdf --fy-end 2026-03-31
+    python -m smt.report_facts geography TCS data/annual_reports/TCS_FY26.pdf --fy-end 2026-03-31 --filed-on 2026-05-15
+    python -m smt.report_facts geoconfirm TCS --fy-end 2026-03-31 --item geography_revenue --note "why"
+
+`geography` prints the segment note, the geography table and the major-customer sentence (code), then asks the LLM to
+list the region rows (one call, one page); code checks and reconciles them (smt.sources.geography). `geoconfirm`
+confirms a year's region rows, or the major-customer row, only when every check passed.
 `items` asks for each listed contingent liability item with its quote; code checks and adds them (needs review).
 `oneoff` proposes a one-off item from a results filing (stored not verified, with the checks); `confirm --entry` confirms
 it only when every check passed.
@@ -257,6 +264,129 @@ def items(argv: list[str]) -> None:
     print_rows(rows)
 
 
+def print_geography_plan(symbol: str, pages: list[str]) -> tuple[list[int], int | None]:
+    """Part A: the segment note, the geography table and the major-customer sentence, found by code (no LLM)."""
+    import re as _re
+
+    from smt.sources.geography import (_GEO_HEAD, _YEAR_HEAD, geography_page, major_customer_by_code,
+                                       segment_note_pages)
+    note = segment_note_pages(pages)
+    print(f"{symbol}: consolidated segment note pages {note or 'not found'} (code search, no LLM)")
+    for n in note:
+        heads = [ln.strip() for ln in pages[n - 1].split("\n")
+                 if _re.match(r"^\s*(\(?[a-z]\)|\d{1,2}\)?\s+[A-Z]|Information\s+(regarding|about)|"
+                              r"Summarised|[A-Z][a-z]+ (Income|assets|revenues?))", ln) and len(ln.strip()) < 110]
+        print(f"  page {n}: headings {heads}")
+    geo = geography_page(pages, note)
+    if geo is None:
+        print("  geography table: not found")
+    else:
+        t = pages[geo - 1]
+        m = _GEO_HEAD.search(t)
+        print(f"  geography table: page {geo}; heading line {t[t.rfind(chr(10), 0, m.start()) + 1:t.find(chr(10), m.end())].strip()!r}")
+        years = [int(y.group(1) or y.group(2)) for y in _YEAR_HEAD.finditer(t)]
+        print(f"    year headings on the page, in printed order: {years}")
+    mc = major_customer_by_code(pages, note)
+    print(f"  major-customer sentence: {mc['value_text'] or 'not found'}; page {mc['page']}; {mc['check_note']}\n"
+          f"    quote: {mc['quote']!r}")
+    return note, geo
+
+
+def geography(argv: list[str]) -> None:
+    from smt.analysts.valuation import Fin
+    from smt.analysts.forensic_notes import fy_total
+    from smt.data.financials import load_financials
+    from smt.sources.annual_report import Extraction
+    from smt.sources.geography import (GEO_MAX_OUTPUT_TOKENS, GEO_SYSTEM, build_geo_prompt, geo_rows,
+                                       major_customer_by_code)
+
+    p = argparse.ArgumentParser(prog="smt.report_facts geography")
+    p.add_argument("symbol"); p.add_argument("pdf")
+    p.add_argument("--fy-end", type=date.fromisoformat, required=True)
+    p.add_argument("--filed-on", type=date.fromisoformat)
+    p.add_argument("--isin")
+    args = p.parse_args(argv)
+    lake = _lake()
+    isin = _isin(lake, args.symbol, args.isin, p)
+    llm = ClaudeClient(FeatureStore(os.environ.get("SMT_DB_PATH", "data/smt.duckdb")))
+    if not llm.dry_run and args.filed_on is None:
+        p.error("--filed-on is needed to store facts. It is never guessed.")
+    pages = pdf_pages(args.pdf)
+    note, geo = print_geography_plan(args.symbol.upper(), pages)
+    years = [args.fy_end, args.fy_end.replace(year=args.fy_end.year - 1)]
+    known = (args.filed_on + timedelta(days=1)) if args.filed_on else date.today()
+    fin = Fin(load_financials(lake, isin, known, consolidated=True), "consolidated")
+    filed = {}
+    for fy in years:
+        v, how = fy_total(fin, fy, "revenue")
+        filed[str(fy)] = None if v is None else v / 1e7
+        print(f"  filed revenue from operations {fy}: {'not loaded' if v is None else f'Rs {v / 1e7:,.0f} crore'} ({how})")
+    pdf = Path(args.pdf)
+    ex = Extraction(args.symbol.upper(), isin, pdf.name, hashlib.sha256(pdf.read_bytes()).hexdigest(), args.fy_end,
+                    args.filed_on, llm.model_for("report_facts"), code_rows=[major_customer_by_code(pages, note)],
+                    refs={"filed_revenue_crore": filed})
+    if geo is not None:
+        sent = {geo: pages[geo - 1]}
+        text = llm.complete(task="report_facts", system=GEO_SYSTEM, prompt=build_geo_prompt(args.symbol.upper(), years,
+                                                                                          sent),
+                            max_tokens=GEO_MAX_OUTPUT_TOKENS)
+        ex.calls.append({"items": ["geography_revenue"], "pages": {str(k): v for k, v in sent.items()},
+                         "response": text, "kind": "geo_items"})
+    if llm.dry_run:
+        print(f"Dry run: estimated tokens {llm.dry_run_tokens:,}. Nothing stored.")
+        return
+    ingest(ReportFactsRecord(ex), lake)
+    print(f"Stored. Tokens used this run: {llm.run_tokens:,}")
+    if ex.calls:
+        _, checked, result = geo_rows(ex, ex.calls[0], years)
+        for i in checked:
+            v = f"Rs {i['value'] / 1e7:,.0f} crore" if i["value"] is not None else f"printed {i['printed']!r}"
+            print(f"- region {i['label']!r} FY ending {i['fiscal_year_end']}: {v}; page {i['page']}; check: "
+                  f"{i['why'] or 'passed (quote word for word, number in the quote, year column)'}\n"
+                  f"    quote: {i['quote']!r}")
+        for fy, r in result.items():
+            print(f"  {fy}: {'all checks pass' if r['ok'] else 'NOT CONFIRMABLE'}; {r['summary'] or '-'}"
+                  + (f"; problems: {'; '.join(r['problems'])}" if r["problems"] else ""))
+    print_rows([r for r in fact_rows(ex)])
+
+
+def geo_confirm(argv: list[str]) -> None:
+    """Confirm the region rows of one year (all of them, only when every row passed every check) and the
+    major-customer row (only when code found the sentence on the page)."""
+    from smt.sources.geography import GEO_ITEM, MAJOR_ITEM, MAJOR_PASS_PREFIX, PASS_PREFIX
+    from smt.sources.owner_review import current_facts
+
+    p = argparse.ArgumentParser(prog="smt.report_facts geoconfirm")
+    p.add_argument("symbol")
+    p.add_argument("--fy-end", type=date.fromisoformat, required=True)
+    p.add_argument("--item", choices=[GEO_ITEM, MAJOR_ITEM], required=True)
+    p.add_argument("--note", required=True)
+    p.add_argument("--isin")
+    args = p.parse_args(argv)
+    lake = _lake()
+    isin = _isin(lake, args.symbol, args.isin, p)
+    rows = [r for r in current_facts(lake, isin) if r["item"] == args.item and r["fiscal_year_end"] == args.fy_end]
+    if not rows:
+        p.error(f"no {args.item} rows for {args.symbol.upper()} {args.fy_end}")
+    prefix = PASS_PREFIX if args.item == GEO_ITEM else MAJOR_PASS_PREFIX
+    from smt.analysts.business_model import extraction_of
+    if len({extraction_of(r) for r in rows}) != 1:
+        p.error("not confirmed: this year's rows come from more than one extraction (a region renamed or dropped "
+                "between reports); re-run geography on one report and review by hand")
+    bad = [r for r in rows if not (r["verified"] or (r["check_note"] or "").startswith(prefix))]
+    if bad:
+        p.error("not confirmed, a row did not pass every check: " +
+                "; ".join(f"{r.get('entry_ref') or r['item']}: {r['check_note']}" for r in bad))
+    for r in rows:
+        if r["verified"]:
+            print(f"Already verified: {r.get('entry_ref') or r['item']}")
+            continue
+        ingest(OwnerConfirmation(r, args.note), lake)
+        shown = f"Rs {r['value'] / 1e7:,.0f} crore" if r["value"] is not None else repr(r["value_text"])
+        print(f"Confirmed {args.symbol.upper()} {args.item} {args.fy_end} {r.get('entry_ref') or ''}: {shown}, "
+              f"page {r['page']}")
+
+
 def by_code(argv: list[str]) -> None:
     p = argparse.ArgumentParser(prog="smt.report_facts code")
     p.add_argument("symbol"); p.add_argument("pdf")
@@ -317,6 +447,10 @@ def main(argv: list[str] | None = None) -> None:
         return one_off(argv[1:])
     if argv and argv[0] == "notfound":
         return not_found(argv[1:])
+    if argv and argv[0] == "geography":
+        return geography(argv[1:])
+    if argv and argv[0] == "geoconfirm":
+        return geo_confirm(argv[1:])
     p = argparse.ArgumentParser(prog="smt.report_facts")
     p.add_argument("symbol")
     p.add_argument("pdf")

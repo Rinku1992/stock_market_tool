@@ -115,6 +115,21 @@ def segment_table(text: str) -> list[tuple[list[str], list[list[str]]]]:
     return [(["Segment", "Revenue", "Share", "Result", "Margin"], rows)]
 
 
+_REG = re.compile(r"(?P<name>.+?) (?P<rev>Rs [\d,]+ crore) \((?P<share>[\d.]+%)(?:, (?P<chg>[^)]*))?\)$")
+
+
+def region_table(text: str) -> list[tuple[list[str], list[list[str]]]]:
+    """The region list read back out of the business_model text (display only, no maths)."""
+    m = re.search(r"Revenue by region \((FY\d\d)[^)]*\), largest first: (.+?)\.(?= [A-Z]|$)", text or "")
+    if not m:
+        return []
+    rows = []
+    for e in m.group(2).split("; "):
+        x = _REG.match(e)
+        rows.append([x["name"], x["rev"], x["share"], x["chg"] or "-"] if x else [e, "-", "-", "-"])
+    return [([f"Region ({m.group(1)})", "Revenue", "Share", "Change in share"], rows)]
+
+
 # ---------------------------------------------------------------- building the page from one run
 
 def _find(text: str, pattern: str) -> str | None:
@@ -210,10 +225,20 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
         "segments")
     add("Business mix", "Largest profit contributor, share of segment result", "bm_top_profit_share", "pct", bm_basis,
         "segments")
+    add("Business mix", "Revenue from India, share of revenue by region", "bm_home_revenue_share", "pct",
+        _find(bm, r"Revenue by region \((FY\d\d), annual report") or "", "revenue by region")
+    add("Business mix", "Largest region, share of revenue by region", "bm_top_region_share", "pct",
+        _find(bm, r"Revenue by region \((FY\d\d), annual report") or "", "revenue by region")
     bm_notes = []
     for x in re.findall(r"(?:Total segment revenue|Not computed|Figures cover|Lender: no segment margin|Unallocated line|Year on year "
                         r"by segment)[^.]*(?:\.\d[^.]*)*\.", bm):
         bm_notes.append(x)
+    for pat in (r"(Revenue by region: not found[^.]*(?:\.\d[^.]*)*\.)", r"(Change in share against FY\d\d: not computed[^.]*\.)",
+                r"(India [\d.]+% of revenue by region; outside India [\d.]+%\.)", r"(India share: not shown apart in the note\.)",
+                r"(Large customers[^“.]*(?:“[^”]*”|\.))"):
+        x = _find(bm, pat)
+        if x:
+            bm_notes.append(x)
 
     # 1. clean numbers
     if not lender:
@@ -389,7 +414,7 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
     vr = [x for x in re.split(r"(?<=\.) (?=[A-Z])", rvt) if x.startswith(VR_NOTES)]
     if vr:
         notes.setdefault("Value range", []).extend(dict.fromkeys(vr))
-    tables = {"Value range": whatif_tables(rvt), "Business mix": segment_table(bm)}
+    tables = {"Value range": whatif_tables(rvt), "Business mix": segment_table(bm) + region_table(bm)}
 
     header = [("Symbol", state["symbol"]), ("Stock type", st), ("As of", str(as_of)),
               ("Latest price", f"Rs {px.group(1)} on {px.group(2)}" if px else missing("price")),
