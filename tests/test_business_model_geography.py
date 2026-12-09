@@ -479,3 +479,10 @@ def test_page_shows_the_region_basis_note(tmp_path):
     r, _ = analyse(stored_lake(tmp_path, filed=(1000.0, None)))
     assert _re.findall(r"Region table basis \(FY\d\d\): [^.]*\.", r.finding) == [
         "Region table basis (FY25): revenue from operations; reconciled to the printed total only."]
+
+
+def test_not_including_other_income_still_blocks():
+    _, _, res = result(page(TABLE, heading="Revenue (not including other income)\n"), filed=(990.0, 790.0),
+                       other=(10.0, 10.0))
+    assert not res[FY26]["ok"]
+    assert "the table states a different basis: 'Revenue (not including other income)'" in res[FY26]["problems"]

@@ -130,7 +130,8 @@ def _general_trend(ctx: AnalystContext, rows: list[dict], basis: str, q: date) -
             line += f", {c['value'] / np_cum:.2f} times net profit"
             features["fin_cash_conversion"] = c["value"] / np_cum
         if capex is not None:
-            line += f"; capex {_crore(capex)}, free cash flow {_crore(c['value'] - capex)}"
+            line += (f"; capex on property, plant and equipment {_crore(capex)}, operating cash less that capex "
+                     f"{_crore(c['value'] - capex)}")  # not "free cash flow": earnings_power's also takes intangibles
         parts.append(line + ".")
         if c["value"] < 0:
             parts.append("Check: operating cash flow is negative while the company reports a profit.")

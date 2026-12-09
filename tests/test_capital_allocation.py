@@ -348,3 +348,32 @@ def test_page_where_the_cash_went_table(tmp_path):
     assert rows[0] == ["Sources", "operating cash", "Rs 800 crore", "-", "142.9%"]
     assert ["Uses", "capex", "Rs 300 crore", "37.5%", "53.6%"] in rows and len(rows) == 12
     assert cash_table("Lender: dividends, buybacks and share count only.") == []
+
+
+def test_consistency_with_a_full_year_and_intangibles_capex(tmp_path):
+    # red team (9 Dec 2026): with a full year as the latest statement and intangibles capex, financial_trend's PPE-only
+    # figure must not be printed as "free cash flow"
+    from smt.analysts.equity_research import financial_trend
+    ctx = build(tmp_path, cf={"mar25": {"cfo": 700}})
+    early = AnalystContext(symbol="X", as_of=date(2025, 10, 24), store=FeatureStore(), lake=ctx.lake, instrument_id=ISIN)
+    reports = [financial_trend(early), earnings_power(early), capital_allocation(early), relative_valuation(early)]
+    assert "operating cash less that capex" in reports[0].finding and "free cash flow Rs" not in reports[0].finding
+    assert all(c.status == "pass" for c in consistency(reports))
+
+
+def test_a_part_not_filed_in_every_statement_is_said():
+    fin_rows = []
+    for (d, pt), (cfo, ppe, intang) in {(date(2025, 9, 30), "H"): (400, 150, 10), (date(2025, 3, 31), "A"): (700, 250, None),
+                                        (date(2024, 9, 30), "H"): (300, 100, 5)}.items():
+        for k, v in (("cfo", cfo), ("capex", ppe), ("capex_intangibles", intang)):
+            if v is not None:
+                fin_rows.append({"period_end": d, "period_type": pt, "line_item": k, "value": v * CR})
+    from smt.analysts.capital_allocation import window_value
+    w = Window("12 months to 2025-09-30", date(2025, 9, 30), [(date(2025, 9, 30), "H"), (date(2025, 3, 31), "A"),
+                                                              (date(2024, 9, 30), "H")], [1, 1, -1])
+    left = []
+    assert window_value(Fin(fin_rows, "c"), w, ["capex", "capex_intangibles"], left) == 300 * CR
+    assert left == ["capex_intangibles"]
+    w2 = window(); w2.left_out = {"capex": ["capex_intangibles"]}
+    text, _, _, gaps = run(w2)
+    assert "Part not filed, 12 months to 2025-09-30: capex leaves out capex_intangibles" in text and "not verified" in text

@@ -102,6 +102,7 @@ class Window:
     values: dict = field(default_factory=dict)  # label -> amount or None
     ok: bool = True
     why: str = ""
+    left_out: dict = field(default_factory=dict)  # line -> tags not filed in every statement, left out
 
 
 def windows(fin: Fin) -> list[Window]:
@@ -138,15 +139,19 @@ def statement_check(fin: Fin, end: date, pt: str) -> tuple[bool, str]:
     return True, f"{name}: adds up ({how})"
 
 
-def window_value(fin: Fin, w: Window, tags: list[str]) -> float | None:
-    """Sum of the filed tags over the window's statements; None when no tag is filed in every statement."""
-    total, any_tag = 0.0, False
+def window_value(fin: Fin, w: Window, tags: list[str], left_out: list | None = None) -> float | None:
+    """Sum of the filed tags over the window's statements; None when no tag is filed in every statement. A tag of a
+    line built from several tags that is not filed in every statement is left out and named in left_out."""
+    total, any_tag, missing = 0.0, False, []
     for tag in tags:
         vals = [fin.get(e, pt, tag) for e, pt in w.parts]
         if None in vals:
+            missing.append(tag.removeprefix("xbrl:"))
             continue
         any_tag = True
         total += sum(s * v for s, v in zip(w.signs, vals))
+    if any_tag and missing and left_out is not None:
+        left_out.extend(missing)
     return total if any_tag else None
 
 
@@ -158,8 +163,12 @@ def fill(fin: Fin, w: Window, checked: dict) -> None:
     if bad:
         w.ok, w.why = False, "; ".join(bad)
         return
+    w.left_out = {}
     for label, tags in TAGS.items():
-        w.values[label] = window_value(fin, w, tags)
+        out: list = []
+        w.values[label] = window_value(fin, w, tags, out)
+        if out:
+            w.left_out[label] = out
     w.values["investing total"] = window_value(fin, w, ["cfi"])
     w.values["financing total"] = window_value(fin, w, ["cff"])
     w.values["interest in operating"] = window_value(fin, w, [INTEREST_IN_OPERATING])
@@ -271,6 +280,10 @@ def window_lines(w: Window, profit: float | None, lim: dict, checks: list, feats
     out.append(f"Uses, {w.label}: " + "; ".join(_entry(lab, v[lab], ocf, profit) for lab, _ in USES) + ".")
     if note:
         out.append(f"Shares, {w.label}: {'; '.join(note)}.")
+    for lab, tags in w.left_out.items():
+        out.append(f"Part not filed, {w.label}: {lab} leaves out {', '.join(tags)} (not filed in every statement), so "
+                   "it may be understated; not verified.")
+        gaps.append(f"cash flow, {w.label}: {lab} leaves out {', '.join(tags)} (not filed); not verified")
     odd = [lab for lab, _ in SOURCES + USES if lab != "operating cash" and v[lab] is not None and v[lab] < 0]
     if odd:
         why = ("the half year a year earlier filed more than the full year that contains it (12 months = half year + "

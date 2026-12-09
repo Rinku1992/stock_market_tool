@@ -312,7 +312,7 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
         add(W, "Free cash flow after lease payments", "ca_fcf_after_leases", "cr", ca_win, "cash flow,")
         add(W, "Net new borrowing / operating cash", "ca_net_borrowing_to_ocf", "spct", ca_win, "cash flow,")
     add(W, "Share count, change over a year", "ca_share_count_change", "spct", ca_win, "share count change")
-    ca_notes = re.findall(r"(?:Statement check|Not itemised|Free cash flow, |Payout, |Net new borrowing, |Odd numbers|"
+    ca_notes = re.findall(r"(?:Statement check|Not itemised|Part not filed|Free cash flow, |Payout, |Net new borrowing, |Odd numbers|"
                           r"Shares, |Interest paid inside|Net debt change|Before leases: net debt|Including leases[^:]*: "
                           r"net debt|Lender: |Sources and uses, free cash flow|Dividends and buybacks, |Share count, |"
                           r"Real estate: cash flows|Not done yet: return|(?:12 months|Year) to [\d-]+: not computed)"

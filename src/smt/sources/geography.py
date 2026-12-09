@@ -42,7 +42,7 @@ REC_FILED = "reconciled to filed revenue from operations"
 REC_FILED_OI = "reconciled to filed revenue from operations plus other income"
 REC_PRINTED = "reconciled to the printed total only"
 PLAIN_BASIS = "revenue from operations"
-_INCL_OI = re.compile(r"including\s+other\s+income", re.I)
+_INCL_OI = re.compile(r"(?<!\bnot\s)(?<!\bwithout\s)including\s+other\s+income", re.I)  # "not including": no
 NOT_FOUND = "not found"
 
 _SEG_HEAD = re.compile(r"^\s*(\d{1,2})\s*[).]?\s+segment\s+(information|reporting)\b", re.I | re.M)

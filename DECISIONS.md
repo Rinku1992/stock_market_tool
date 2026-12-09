@@ -1365,7 +1365,9 @@ Newest at the bottom. One entry per choice, with the reason.
   the 12 months).
 - **Free cash flow** = operating cash - capex (PPE + intangibles), the same figure and label as earnings_power; the
   consistency check now compares "free cash flow" between analysts, keyed by its window (12 months, half year, year),
-  because financial_trend prints a half-year figure with the same end date. Free cash flow after lease payments = that
+  because a half year and 12 months can share an end date. financial_trend's figure (operating cash - capex on
+  property, plant and equipment only, for the latest statement) is now printed as "operating cash less that capex", not
+  "free cash flow" (text only; no feature changes). Free cash flow after lease payments = that
   - lease payments (Ind AS 116 puts lease principal in financing).
 - **Payout** = (dividends + buybacks) / owners' profit, and / free cash flow (only when free cash flow is positive).
 - **Share count** from valuation.share_counts (paid-up capital / face value, the existing corporate action rule; the
@@ -1400,3 +1402,13 @@ Newest at the bottom. One entry per choice, with the reason.
 - **Open items.** Load FY25 results (full-year net debt change, share count change and owners' profit for older years;
   a second full year to compare). Return on past acquisitions and buyback price against value. Lease-inclusive net debt
   change needs FY25 finance costs for the lease check.
+- **Red team (9 Dec 2026): one BLOCK and two RISK items, all fixed before the merge:**
+  1. BLOCK: the new free cash flow consistency check failed on the real lake whenever the latest statement is a full
+     year (TCS as of 1 Jul 2026: financial_trend 48,424 against 48,016 elsewhere; the 408 crore gap is intangibles
+     capex). financial_trend called a different quantity "free cash flow". Fixed by relabelling it (above); TCS and
+     TITAN as of 1 Jul and 10 Dec 2026 now give no consistency fail. Test with a full year and intangibles capex.
+  2. RISK: a line built from several tags dropped a tag not filed in every statement without saying so (capex without
+     intangibles, borrowings without debentures). Now the line says "Part not filed ...: leaves out <tag> ... may be
+     understated; not verified" and a gap is logged. Tested.
+  3. RISK: the basis words "including other income" also matched "not including other income". Now a negation guard
+     ("not" or "without" before it); such a table still blocks. Tested.
