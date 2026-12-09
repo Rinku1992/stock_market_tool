@@ -31,7 +31,7 @@ REPORTS_DIR = Path(__file__).resolve().parents[2] / "reports"
 NA = "not available"
 BANNED = re.compile(r"\bbuy\b|\bsell\b|\btarget|\bfair value\b|\brecommend", re.I)
 FOOTER = "Facts and views from code. Not investment advice. Weights version {}."
-GROUPS = ["Business mix", "Clean numbers", "Cash", "Where the cash went", "Returns", "Price", "What the price assumes", "Value range",
+GROUPS = ["Business mix", "Clean numbers", "Cash", "Where the cash went", "Financial health", "Returns", "Price", "What the price assumes", "Value range",
           "Governance and forensic"]
 INTRO = {"Value range": WHATIF_HEAD}
 # sentences of the reverse valuation text copied under the value range block (text only, no maths)
@@ -317,6 +317,44 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
                           r"net debt|Lender: |Sources and uses, free cash flow|Dividends and buybacks, |Share count, |"
                           r"Real estate: cash flows|Not done yet: return|(?:12 months|Year) to [\d-]+: not computed)"
                           r"[^.]*(?:\.\d[^.]*)*\.", ca)
+    # 2c. financial health (credit; existing debt, cash, EBIT and EBITDA definitions)
+    crd = text.get("credit", "")
+    H = "Financial health"
+    cr_q = _find(crd, r"balance sheet and 12 months to " + _DATE)
+    cr_m12 = f"12 months to {cr_q}" if cr_q else ""
+    cr_lead = _find(crd, r"Lead view: ([^.]+)\.") or ""
+    def add_cr(label, name, fmt, basis, pattern):
+        """A credit row; when the feature is missing, the analyst's own reason (net cash, no borrowings, not filed)."""
+        x = feat(name)
+        if x is not None:
+            rows.append(Row(H, label, FMT[fmt](x), basis, (name,), fmt))
+        else:
+            why = _find(crd, pattern + r": ((?:not applicable|not computed|cannot)[^.]*(?:\.\d[^.]*)*)\.")
+            rows.append(Row(H, label, f"{NA} ({why})" if why else missing("credit:"), "", (name,), fmt))
+
+    if not lender:
+        lead_label = re.escape(cr_lead[:1].upper() + cr_lead[1:]) if cr_lead else "Lead"
+        add_cr("Net debt / EBITDA (lead debt view)", "cr_net_debt_ebitda", "x",
+               f"{cr_lead}, {cr_m12}" if cr_lead else cr_m12,
+               lead_label + r": net (?:cash|debt) [^;]*(?:; [^;.]*)??; net debt / EBITDA(?: and net debt / equity)?")
+        add_cr("Interest cover (EBIT / finance costs)", "cr_interest_cover", "x", cr_m12, r"Interest cover")
+        if feat("cr_interest_cover_clean") is not None:
+            add(H, "Interest cover, items excluded by management removed", "cr_interest_cover_clean", "x", cr_m12)
+        add_cr("Fixed charge cover (EBITDA / (finance costs + lease payments))", "cr_fixed_charge_cover", "x", cr_m12,
+               r"Fixed charge cover")
+        add_cr("Cash / borrowings due within a year", "cr_cash_to_short_debt", "r2", "",
+               r"Cash / borrowings due within a year")
+        add_cr("Current ratio", "cr_current_ratio", "r2", "", r"Current ratio")
+        add_cr("Share of borrowings due within a year", "cr_short_debt_share", "pct", "",
+               r"Share of borrowings due within a year")
+        add_cr("Stress case 1: interest cover (EBITDA and EBIT down 20%)", "cr_stress_cover_20", "x", cr_m12, r"Stress")
+        add_cr("Stress case 2: interest cover (down 30%, finance costs up 2 points)", "cr_stress_cover_30", "x", cr_m12,
+               r"Stress")
+    cr_notes = re.findall(r"(?:Credit: not applicable|Before leases: net|Including leases[^:]*: net|Lead view|Lease "
+                          r"liabilities Rs|Gold on loan Rs|Share of borrowings|Interest cover|With items excluded|Fixed "
+                          r"charge|Cash / borrowings|Current ratio|Years of operating cash|Jeweller: |Stress|Change "
+                          r"against|Net debt / EBITDA and interest cover a year|A year ago|Contingent|Real estate: profit "
+                          r"and cash|Not done yet: credit)(?:“[^”]*”|[^.“])*(?:\.\d(?:“[^”]*”|[^.“])*)*\.", crd)
     # 3. returns
     if lender:
         add("Returns", "ROE", "val_roe", "pct", m12, "ROE")
@@ -440,6 +478,8 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
     notes = {"Business mix": bm_notes} if bm_notes else {}
     if ca_notes:
         notes[W] = ca_notes
+    if cr_notes:
+        notes[H] = cr_notes
     rd_line = next((s for s in re.split(r"(?<=\.) (?=[A-Z])", cr) if "R&D" in s and "not material" in s), None)
     if rd_line:
         notes["Clean numbers"] = [rd_line]
