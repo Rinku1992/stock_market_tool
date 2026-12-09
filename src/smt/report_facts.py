@@ -369,6 +369,10 @@ def geo_confirm(argv: list[str]) -> None:
     if not rows:
         p.error(f"no {args.item} rows for {args.symbol.upper()} {args.fy_end}")
     prefix = PASS_PREFIX if args.item == GEO_ITEM else MAJOR_PASS_PREFIX
+    from smt.analysts.business_model import extraction_of
+    if len({extraction_of(r) for r in rows}) != 1:
+        p.error("not confirmed: this year's rows come from more than one extraction (a region renamed or dropped "
+                "between reports); re-run geography on one report and review by hand")
     bad = [r for r in rows if not (r["verified"] or (r["check_note"] or "").startswith(prefix))]
     if bad:
         p.error("not confirmed, a row did not pass every check: " +

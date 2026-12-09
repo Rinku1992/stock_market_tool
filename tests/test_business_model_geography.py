@@ -161,10 +161,10 @@ def test_major_customer_yes():
     pages = [NOTE.format(sentence="Revenue from one customer amounted to 12% of the Group’s total revenue, above 10%.")]
     r = major_customer_by_code(pages)
     assert r["value_text"] == "yes" and r["check_note"].startswith("proposed by code")
-    # "yes" with no share or amount named: held for review, never confirmable
+    # no share or amount named and no denial: held for review with no answer, never confirmable
     pages = [NOTE.format(sentence="Revenue from one customer is 10% or more of the Group’s total revenue.")]
     r = major_customer_by_code(pages)
-    assert r["value_text"] == "yes" and r["check_note"].startswith("needs review")
+    assert r["value_text"] is None and r["check_note"].startswith("needs review")
 
 
 def test_major_customer_not_found_is_never_no():
@@ -331,3 +331,39 @@ def test_geoconfirm_only_when_every_check_passed(tmp_path, monkeypatch, capsys):
     got = {(r["fiscal_year_end"], r["entry_ref"]): r["verified"] for r in current_facts(lake, ISIN)
            if r["item"] == "geography_revenue"}
     assert got == {(FY26, "Americas"): False, (FY26, "India"): False, (FY25, "Americas"): True, (FY25, "India"): True}
+
+
+@pytest.mark.parametrize("sentence,want", [
+    ("One customer accounted for 18% of the Group’s revenue; no other customer accounted for 10% or more of revenue.",
+     "yes"),
+    ("Revenue from one customer, not a related party, was Rs 9,000 crore, more than 10% of total revenue.", "yes"),
+    ("None of the customers accounted for 10% or more of the Group’s revenue.", "no"),
+    ("Revenue from customers is not split, and the 10% line on total revenue is not applied.", None),
+])
+def test_major_customer_a_denial_word_alone_is_not_no(sentence, want):
+    # red team (9 Dec 2026): "no" was decided by any denial word in the sentence
+    r = major_customer_by_code([NOTE.format(sentence=sentence)])
+    assert r["value_text"] == want
+    if want is None:
+        assert r["check_note"].startswith("needs review") and r["quote"] is not None
+
+
+def test_regions_from_two_extractions_are_never_added(tmp_path):
+    # red team (9 Dec 2026): a later report renames "India" to "India and others"; the old verified row stays current
+    lake = stored_lake(tmp_path, confirm=(FY26,))
+    text2 = page("Americas  600  500\nIndia and others  400  300")
+    rows2 = [("Americas", FY26, "600", "Americas  600  500"), ("India and others", FY26, "400", "India and others  400  300")]
+    ex = extraction(text2, rows2)
+    ex.pdf_sha256 = "cd" * 32
+    ingest(ReportFactsRecord(ex), lake)
+    for r in current_facts(lake, ISIN):
+        if r["item"] == "geography_revenue" and r["fiscal_year_end"] == FY26 and not r["verified"]:
+            ingest(OwnerConfirmation(r, "t", confirmed_at=datetime(2026, 12, 8, 7, tzinfo=timezone.utc)), lake)
+    r, feats = analyse(lake)
+    assert "Revenue by region: not found" in r.finding and feats["bm_top_region_share"] is None
+
+
+def test_evidence_is_dated_by_the_row_not_the_run(tmp_path):
+    r, _ = analyse(stored_lake(tmp_path), as_of=date(2026, 12, 20))
+    ev = [e for e in r.evidence if e.ref.startswith("report_facts/")]
+    assert {e.as_of for e in ev} == {date(2026, 12, 8)}

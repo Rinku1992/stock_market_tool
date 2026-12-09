@@ -141,10 +141,18 @@ def load_geography(lake, instrument_id: str | None, as_of: date) -> tuple[list[d
     return ([r for r in facts if r["item"] == "geography_revenue"], [r for r in facts if r["item"] == "major_customer"])
 
 
+def extraction_of(row: dict) -> str:
+    """The raw payload a row came from: a confirmed row points back to it ("confirms raw <sha12> ...")."""
+    ref = row.get("source_ref") or ""
+    return ref.split()[2] if ref.startswith("confirms raw ") else (row.get("raw_sha256") or "")[:12]
+
+
 def region_year(rows: list[dict], fy: date) -> list[dict] | None:
     """The year's regions when every stored region row of that year is verified with a value; else None."""
     mine = [r for r in rows if r["fiscal_year_end"] == fy and r.get("entry_ref")]
     if not mine or not all(r["verified"] is True and r["value"] is not None for r in mine):
+        return None
+    if len({extraction_of(r) for r in mine}) != 1:  # regions from two reports (a renamed or dropped region): never added
         return None
     total = sum(r["value"] for r in mine)
     if total <= 0:
@@ -209,7 +217,8 @@ def geography_view(ctx: AnalystContext, lim: dict) -> dict:
             out["parts"].append("India share: not shown apart in the note.")
         out["features"]["bm_top_region_share"] = regs[0]["share"]
         out["regions"], out["fy"], out["geo_done"] = regs, fy, True
-        out["evidence"].append(("geography_revenue", fy))
+        out["evidence"].append(("geography_revenue", fy, max(r["published_at"] for r in rows
+                                                               if r["fiscal_year_end"] == fy).date()))
         lim_out, lim_move = lim["limits"]["region_outside_home_share"], lim["limits"]["region_share_move"]
         for r in regs:
             if r["name"].lower() != HOME and above(round(r["share"], 9), lim_out):
@@ -230,7 +239,7 @@ def geography_view(ctx: AnalystContext, lim: dict) -> dict:
                         f"company's words {short_quote(m['quote'])}")
     out["features"]["bm_major_customer"] = 1.0 if m["value_text"] == "yes" else 0.0
     out["customer_done"] = True
-    out["evidence"].append(("major_customer", m["fiscal_year_end"]))
+    out["evidence"].append(("major_customer", m["fiscal_year_end"], m["published_at"].date()))
     if m["value_text"] == "yes":
         out["checks"].append(f"Check: a customer is at {_pct(lim['limits']['major_customer_share'])} or more of revenue "
                              f"(the company's own sentence, page {m['page']}).")
@@ -388,6 +397,7 @@ def _report(ctx, finding, gaps, used, features=None, b=None, facts=()) -> Analys
         ev = [Evidence(id=f"financials:{ctx.instrument_id}:{b.q}", source_type="filing",
                        ref=f"financials/{ctx.instrument_id}/{b.q}", as_of=min(known, ctx.as_of))]
     ev += [Evidence(id=f"report_facts:{ctx.instrument_id}:{item}:{fy}", source_type="filing",
-                    ref=f"report_facts/{ctx.instrument_id}/{item}/{fy}", as_of=ctx.as_of) for item, fy in facts]
+                    ref=f"report_facts/{ctx.instrument_id}/{item}/{fy}", as_of=min(known_on, ctx.as_of))
+           for item, fy, known_on in facts]
     return AnalystReport(analyst_id=AID, unit=UNIT, kind=AnalystKind.CODE, symbol=ctx.symbol, as_of=ctx.as_of,
                          finding=finding, views=neutral_views(), evidence=ev, could_not_check=gaps)

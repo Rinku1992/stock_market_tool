@@ -1294,3 +1294,12 @@ Newest at the bottom. One entry per choice, with the reason.
 - **Open items.** Load FY25 results so FY25 region years can reconcile (then TCS FY25 Others may be confirmed by the owner
   by hand). TITAN: whether to show revenue including other income with that label is the owner's call. Product and
   client detail not done.
+- **Red team (9 Dec 2026): no BLOCK items; three RISK items, all fixed:**
+  1. major_customer "no" came from any denial word in the sentence ("one customer 18%; no other customer above 10%"
+     read as "no"). Now: a share other than the 10% line, or a crore amount, gives "yes"; "no" needs a denial for every
+     customer ("No single customer", "None of the customers"); anything else is held for review with no answer. Tests
+     for each case. TCS still reads "no" (page 227).
+  2. A year's regions could be added across two extractions (a renamed or dropped region in a later report leaves the
+     old verified row current). Now a year is used, and geoconfirm confirms it, only when all its rows come from one
+     raw payload (a confirmed row points back to it). Test added.
+  3. report_facts evidence was dated by the run; now by the row it points to (earliest of that and as_of). Test added.

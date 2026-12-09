@@ -41,7 +41,10 @@ _TOTAL = re.compile(r"^[ \t]*Total\b[^\n]*", re.I | re.M)
 _CUSTOMER = re.compile(r"customer|client", re.I)
 _TEN = re.compile(r"\b10\s?%|ten\s+per\s*cent", re.I)
 _REVENUE = re.compile(r"revenue", re.I)
-_DENIES = re.compile(r"\b(no|none|not|neither|nor)\b", re.I)
+# "no" only when the sentence denies it for every customer ("No single customer", "None of the customers"); a denial
+# word elsewhere ("no other customer") is not enough
+_DENIES_ALL = re.compile(r"\b(no|none\s+of\s+(the|its|our))\s+(single\s+|one\s+|individual\s+|external\s+)?"
+                         r"(customers?|clients?)\b", re.I)
 _MAJOR_HEADING = re.compile(r"^\s*information\s+about\s+major\s+customers?\s*$", re.I)
 
 
@@ -369,16 +372,20 @@ def major_customer_by_code(pages: list[str], note_pages: list[int] | None = None
                 continue
             if _squash(s) not in _squash(text):
                 continue
-            if _DENIES.search(flat):
+            # a share other than the 10% line, or an amount, names a customer at 10% or more: "yes", even when a
+            # denial word is also there ("one customer 18%; no other customer above 10%")
+            named = re.search(r"\d+(\.\d+)?\s?%", _TEN.sub("", flat)) or re.search(r"\d[\d,]*\s*crore", flat, re.I)
+            if named:
+                return {"item": MAJOR_ITEM, "value_text": "yes", "page": n, "quote": s,
+                        "check_note": f"{MAJOR_PASS_PREFIX}: the sentence on page {n} (word for word) names a customer's "
+                                      f"share or amount at 10% or more of revenue ({named.group(0)!r})"}
+            if _DENIES_ALL.search(flat):
                 return {"item": MAJOR_ITEM, "value_text": "no", "page": n, "quote": s,
                         "check_note": f"{MAJOR_PASS_PREFIX}: the sentence on page {n} (word for word) says no customer "
                                       f"is 10% or more of revenue"}
-            named = re.search(r"\d+(\.\d+)?\s?%", _TEN.sub("", flat)) or re.search(r"\d[\d,]*\s*crore", flat, re.I)
-            note = (f"{MAJOR_PASS_PREFIX}: the sentence on page {n} (word for word) says a customer is 10% or more of "
-                    "revenue" if named else
-                    f"needs review: the sentence on page {n} does not deny a customer above 10% but names no share "
-                    "or amount")
-            return {"item": MAJOR_ITEM, "value_text": "yes", "page": n, "quote": s, "check_note": note}
+            return {"item": MAJOR_ITEM, "value_text": None, "page": n, "quote": s,
+                    "check_note": f"needs review: a sentence on page {n} mentions customers and 10% of revenue, but code "
+                                  "cannot tell yes or no from it"}
     return {"item": MAJOR_ITEM, "value_text": None, "page": None, "quote": None,
             "check_note": f"{NOT_FOUND}: no sentence about customers at 10% of revenue in the consolidated segment note "
                           f"(pages {note_pages[0]} to {note_pages[-1]})"}
