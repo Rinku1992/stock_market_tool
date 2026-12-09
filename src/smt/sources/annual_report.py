@@ -682,6 +682,7 @@ class Extraction:
     not_searched: list[str] = field(default_factory=list)  # items with no candidate page
     absent: list[dict] = field(default_factory=list)  # find_absence() for each not_searched item
     code_rows: list[dict] = field(default_factory=list)  # findings by code (emphasis of matter "no"), held for review
+    refs: dict = field(default_factory=dict)  # figures from other filings the checks use (geography: filed revenue)
 
 
 def extract(llm, pdf_path: str | Path, symbol: str, instrument_id: str, fiscal_year_end: date,
@@ -876,6 +877,11 @@ def fact_rows(ex: Extraction) -> list[dict]:
             for r in sum_item_rows(ex, call, years)[0]:
                 rows[(r["item"], r["fiscal_year_end"])] = r
             continue
+        if call.get("kind") == "geo_items":  # region rows, checked and reconciled by code (smt.sources.geography)
+            from smt.sources.geography import geo_rows
+            for r in geo_rows(ex, call, years)[0]:
+                rows[(r["item"], r["fiscal_year_end"], r["entry_ref"])] = r
+            continue
         sent = {int(k): v for k, v in call["pages"].items()}
         try:
             facts = parse_response(call["response"]).get("facts") or []
@@ -915,6 +921,12 @@ def fact_rows(ex: Extraction) -> list[dict]:
         rows.setdefault((a["item"], years[0]), {**base, "item": a["item"], "page": a.get("page"), "quote": a.get("quote"),
                                                 "check_note": absence_note(a)})
     for call in ex.calls:  # asked, but no fact came back for the latest year
+        if call.get("kind") == "geo_items":
+            if not any(k[0] == "geography_revenue" for k in rows):
+                rows[("geography_revenue", years[0], None)] = {**base, "item": "geography_revenue", "page": None,
+                                                              "quote": None, "entry_ref": None,
+                                                              "check_note": f"{NOT_FOUND} on the pages sent"}
+            continue
         for n in call["items"]:
             rows.setdefault((n, years[0]), {**base, "item": n, "page": None, "quote": None,
                                             "check_note": f"{NOT_FOUND} on the pages sent"})
@@ -940,6 +952,8 @@ class ReportFactsRecord:
 
     def fetch(self) -> bytes:
         d = dict(self.ex.__dict__)
+        if not d.get("refs"):  # only geography extractions carry refs, so older payloads stay byte for byte
+            d.pop("refs", None)
         return json.dumps(d, default=str, sort_keys=True).encode()
 
     def parse(self, payload: bytes) -> list[dict]:

@@ -5,7 +5,9 @@ ReportableSegmentsFinanceCostsAxis, assets and liabilities as instants, InterSeg
 TCS, TITAN and M&MFIN files, 7 Dec 2026). Round numbers in crore so every share can be checked by hand.
 """
 
+import json
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -229,8 +231,12 @@ def test_shares_and_margins_by_hand(tmp_path):
 
 def test_limits_file():
     st = load_limits()
-    assert st["label"] == "starting values, judgement not measured" and st["version"] == "2026-12-07"
-    assert st["limits"] == {"top_segment_share": 0.70, "top_profit_share": 0.80}
+    assert st["label"] == "starting values, judgement not measured" and st["version"] == "2026-12-09"
+    assert st["limits"] == {"top_segment_share": 0.70, "top_profit_share": 0.80, "major_customer_share": 0.10,
+                            "region_outside_home_share": 0.50, "region_share_move": 0.05}
+    old = json.loads((Path(__file__).resolve().parents[1] / "src/smt/assumptions/history/"
+                      "business_model_limits_2026-12-07.json").read_text())
+    assert old["limits"] == {"top_segment_share": 0.70, "top_profit_share": 0.80}  # kept, unchanged
 
 
 @pytest.mark.parametrize("big,fires", [(700, False), (701, True)])

@@ -1,0 +1,10 @@
+{
+  "name": "business_model_limits",
+  "version": "2026-12-07",
+  "label": "starting values, judgement not measured",
+  "limits": {
+    "top_segment_share": 0.70,
+    "top_profit_share": 0.80
+  },
+  "note": "Limits for the business_model analyst's 'Check:' lines (a share strictly above its limit gives a Check): the largest segment's share of total segment revenue, and the largest contributor's share of total segment result (profit). A segment with a loss always gives a Check. Judgement, not measured from outcomes; the owner may change them (new version, old kept in history/)."
+}

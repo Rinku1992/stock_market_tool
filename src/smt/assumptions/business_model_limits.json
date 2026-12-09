@@ -1,10 +1,13 @@
 {
   "name": "business_model_limits",
-  "version": "2026-12-07",
+  "version": "2026-12-09",
   "label": "starting values, judgement not measured",
   "limits": {
     "top_segment_share": 0.70,
-    "top_profit_share": 0.80
+    "top_profit_share": 0.80,
+    "major_customer_share": 0.10,
+    "region_outside_home_share": 0.50,
+    "region_share_move": 0.05
   },
-  "note": "Limits for the business_model analyst's 'Check:' lines (a share strictly above its limit gives a Check): the largest segment's share of total segment revenue, and the largest contributor's share of total segment result (profit). A segment with a loss always gives a Check. Judgement, not measured from outcomes; the owner may change them (new version, old kept in history/)."
+  "note": "Limits for the business_model analyst's 'Check:' lines (a share strictly above its limit gives a Check): the largest segment's share of total segment revenue, and the largest contributor's share of total segment result (profit). A segment with a loss always gives a Check. Part 2 (annual report segment note): major_customer_share is the disclosure line of Ind AS 108 (a verified 'yes' sentence, a customer at 10% or more of revenue, gives a Check); region_outside_home_share: one region outside India strictly above it gives a Check; region_share_move: a region whose share of revenue moved strictly more than it (0.05 = 5 points) between two verified years gives a Check. Judgement, not measured from outcomes; the owner may change them (new version, old kept in history/). v2026-12-07 kept in history/."
 }

@@ -1235,3 +1235,62 @@ Newest at the bottom. One entry per choice, with the reason.
      word for word); this entry now says so.
   4. "earnings yield 1.4% to 1.4%": fixed. A range is printed once when both ends print the same (TITAN now shows
      "earnings yield 1.4%").
+
+## Business model part 2: revenue by geography and customers above 10% (9 Dec 2026)
+
+- **Where it is (code search of the PDFs, no LLM).** TCS FY26: note 19 "Segment information", consolidated pages 225-229.
+  The geography table is on page 226 ("Information regarding geographical revenue is as follows:"; the PDF text puts the
+  heading at the bottom of the page): rows Americas (1), Europe (2), India, Others; columns "Year ended March 31, 2026"
+  then "Year ended March 31, 2025" (FY26 first); a printed Total (2,67,021 and 2,55,324). Footnotes on page 227 give
+  USA and UK revenue (not stored). Major-customer sentence, page 227: "No single customer represents 10% or more of the
+  Group's total revenue for the years ended March 31, 2026 and 2025, respectively." TITAN FY26: note 27 "Segment
+  information", consolidated pages 432-436. Table f) "Geographical information" on page 434, heading "Revenue
+  (including other income)": rows India, Others {refer note (b) below}; FY26 column first; printed Total (88,136 and
+  60,942). Note (b) on page 435 says markets outside India are not shown apart because none is above 10% of segment
+  revenue or assets: that is about markets, not customers. No major-customer sentence in the consolidated segment note:
+  "not found", never "no".
+- **Extraction.** geography_revenue: one LLM call per report on the geography page only (the listed-items pattern: the
+  LLM lists region rows with quotes and adds nothing). Code checks each row: quote on the page word for word, unit stated,
+  the number in the quote, the region label in the quote, and the year (the row's amounts are read in the order of the
+  last two year headings above the row: exactly one amount per year column, the value in its year's column). Footnote
+  marks "(1)" and "{refer note (b) below}" are not amounts. A number with a gap in the PDF text ("25 907") fails and is
+  printed as it is, "not verified". The printed total is read by code (the first "Total" line after the last region).
+  The filed revenue from operations for each year is saved in the raw payload (Extraction.refs) so a re-parse gives the
+  same result. major_customer: code only, the sentence in the consolidated segment note with a customer word, 10% (or
+  ten per cent) and "revenue"; "no" when it denies, "yes" when it does not deny and names a share or amount (else held
+  for review). Rows are stored with entry_ref = the region without footnote marks; report_facts stays v4 (two new item
+  names only).
+- **Confirming rule.** A year's region rows carry "proposed region row, every check passed" only when every row passes
+  and the regions equal the printed total (within half a crore per row, for rounding) and filed consolidated revenue from
+  operations within 0.5%, and the table states no other basis (words such as "including", "other income", "before",
+  "excluding", "net of", "gross" between the year headings and the first row, or in the heading line). `report_facts
+  geoconfirm` confirms only such years (all rows at once), and the major-customer row only when code found the
+  sentence. The analyst uses a year only when every stored region row of that year is verified.
+- **Reconciliation result.** TCS FY26: Americas 1,34,998 + Europe 87,467 + India 15,775 + Others 28,781 = 2,67,021 =
+  printed total = filed revenue from operations (difference 0, 0.00%): confirmed on the owner's behalf. TCS FY25: the
+  region sum cannot be checked: "Others 25 907" has a gap in the PDF text (25,907 would fit the printed total 2,55,324;
+  not verified) and FY25 revenue from operations is not loaded from the filed results. Not confirmed. TITAN FY26: India
+  83,768 + Others 4,368 = 88,136 = printed total, but the table is "Revenue (including other income)": against filed
+  revenue from operations 87,584 the difference is +552 crore (+0.63%), exactly the filed other income 552. Not confirmed
+  (different basis, outside 0.5%); shown to the owner. TITAN FY25: same basis, and FY25 revenue not loaded. TCS major
+  customer "no" (page 227) confirmed on the owner's behalf; TITAN major customer: not found.
+- **Analyst (business_model, facts only, views neutral).** Revenue by region for the latest fully verified year: amount,
+  share of the regions' total, change in share in points against the year before when that year is fully verified;
+  India and outside India when the note shows India apart; the company's own customer sentence, quoted. New features
+  bm_home_revenue_share (India share), bm_top_region_share, bm_major_customer (1 yes, 0 no, not stored when not found).
+  The "not done yet" list drops "revenue by geography" and "customers above 10% of revenue" only when each is covered;
+  "product and client detail" stays. Page: region table and the India, change-in-share and customer lines in Business mix.
+- **Limits (business_model_limits.json v2026-12-09, starting values, judgement not measured; v2026-12-07 in history/).**
+  major_customer_share 0.10 (the Ind AS 108 disclosure line: a verified "yes" sentence gives a Check);
+  region_outside_home_share 0.50 (one region outside India strictly above it gives a Check); region_share_move 0.05 (a
+  share that moved strictly more than 5 points between two verified years gives a Check). Shares are rounded to 9 places
+  before the comparison so float noise cannot fire a Check at exactly the limit.
+- **Real run.** TCS: Check "one region outside India (Americas) is 50.6% of revenue, above 50.0%"; India 5.9%, outside
+  India 94.1%; no change in share (FY25 not verified). TITAN: "Revenue by region: not found in the verified annual report
+  facts" with the reason; "Large customers: not found".
+- **Token use.** Dry run estimate 2,574 (TCS) + 2,211 (TITAN) = 4,785, under the 12,000 limit. Real run 1,884 + 1,159 =
+  3,043 tokens (first run into a scratch copy of the lake to check the output; the real lake was then filled from the
+  LLM cache, 0 tokens).
+- **Open items.** Load FY25 results so FY25 region years can reconcile (then TCS FY25 Others may be confirmed by the owner
+  by hand). TITAN: whether to show revenue including other income with that label is the owner's call. Product and
+  client detail not done.

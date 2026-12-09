@@ -10,6 +10,11 @@ For the latest 4 quarters (12 months) with segment figures:
 3. profit concentration: share of total segment result from the largest contributor; any segment with a loss;
 4. year on year by segment, only when 8 quarters are loaded;
 5. Check lines against src/smt/assumptions/business_model_limits.json ("starting values, judgement not measured").
+Part 2 (9 Dec 2026), from VERIFIED report_facts rows only (annual report, consolidated segment note): revenue by
+region for the latest fiscal year whose region rows are all verified (amount, share of the regions' total, change in
+share against the year before when that year's rows are all verified too), India and outside India when the note
+shows India apart, and the company's own major-customer sentence, quoted. Check lines: a customer at 10% or more of
+revenue; one region outside India above its limit; a region whose share moved more than its limit in a year.
 Lenders: segments, shares and results are printed; no margin and no concentration Check lines (owner's decision,
 7 Dec 2026: a lender earning most of its revenue from lending is normal). A segment with a loss still gives a Check. An unallocated line (a member named "unallocated") is not a
 segment: it is printed apart and left out of the shares. Segment names are matched across quarters with footnote marks
@@ -32,6 +37,8 @@ AID = "business_model"
 SETTINGS = Path(__file__).resolve().parents[1] / "assumptions" / "business_model_limits.json"
 NOT_DONE = ("Not done yet (in the annual report, next task): revenue by geography; customers above 10% of revenue; "
             "product and client detail.")
+GEO_NOT_FOUND = "not found in the verified annual report facts"
+HOME = "india"
 _FOOTNOTE = re.compile(r"\s*(\((refer|see)\s+note[^)]*\)|[#*†]+)\s*$", re.I)
 
 
@@ -119,6 +126,117 @@ def _cr(v: float) -> str:
     return f"Rs {v / 1e7:,.0f} crore"
 
 
+def not_done(geo_done: bool, customer_done: bool) -> str:
+    left = ([] if geo_done else ["revenue by geography"]) + ([] if customer_done else ["customers above 10% of revenue"])
+    return f"Not done yet (in the annual report, next task): {'; '.join(left + ['product and client detail'])}."
+
+
+def load_geography(lake, instrument_id: str | None, as_of: date) -> tuple[list[dict], list[dict]]:
+    """(geography_revenue rows, major_customer rows): the latest row per key as known at the market close of as_of,
+    verified or not (the caller uses verified rows only)."""
+    if lake is None or not instrument_id or not lake.has("report_facts"):
+        return [], []
+    from smt.sources.owner_review import current_facts
+    facts = current_facts(lake, instrument_id, market_close_utc(as_of))
+    return ([r for r in facts if r["item"] == "geography_revenue"], [r for r in facts if r["item"] == "major_customer"])
+
+
+def region_year(rows: list[dict], fy: date) -> list[dict] | None:
+    """The year's regions when every stored region row of that year is verified with a value; else None."""
+    mine = [r for r in rows if r["fiscal_year_end"] == fy and r.get("entry_ref")]
+    if not mine or not all(r["verified"] is True and r["value"] is not None for r in mine):
+        return None
+    total = sum(r["value"] for r in mine)
+    if total <= 0:
+        return None
+    return sorted(({"name": r["entry_ref"], "value": r["value"], "share": r["value"] / total, "page": r["page"]}
+                   for r in mine), key=lambda x: -x["value"])
+
+
+def _fyl(d: date) -> str:
+    return f"FY{d.year % 100:02d}"
+
+
+def geography_view(ctx: AnalystContext, lim: dict) -> dict:
+    """Revenue by region and the major-customer line: {"parts", "checks", "features", "gaps", "geo_done",
+    "customer_done", "regions", "fy"}."""
+    rows, major = load_geography(ctx.lake, ctx.instrument_id, ctx.as_of)
+    out = {"parts": [], "checks": [], "features": {}, "gaps": [], "geo_done": False, "customer_done": False,
+           "regions": None, "fy": None, "evidence": []}
+    years = sorted({r["fiscal_year_end"] for r in rows if r["verified"] is True}, reverse=True)
+    fy = next((y for y in years if region_year(rows, y) is not None), None)
+    if fy is None:
+        held = [r for r in rows if not r["verified"]]
+        why = ""
+        if held:
+            latest = max(r["fiscal_year_end"] for r in held)
+            note = next(r["check_note"] for r in held if r["fiscal_year_end"] == latest)
+            why = (f" (rows for {_fyl(latest)} held, not verified: "
+                   f"{note.removeprefix('not confirmed: ').split(' (FY')[0]})")
+        out["parts"].append(f"Revenue by region: {GEO_NOT_FOUND}{why}.")
+        out["gaps"].append(f"revenue by region: {GEO_NOT_FOUND}")
+    else:
+        regs = region_year(rows, fy)
+        prev_fy = fy.replace(year=fy.year - 1)
+        prev = region_year(rows, prev_fy)
+        before = {r["name"].lower(): r for r in prev} if prev else {}
+        total = sum(r["value"] for r in regs)
+        entries = []
+        for r in regs:
+            e = f"{r['name']} {_cr(r['value'])} ({_pct(r['share'])}"
+            p = before.get(r["name"].lower())
+            if prev is None:
+                pass
+            elif p is None:
+                e += f", not shown in {_fyl(prev_fy)}"
+            else:
+                r["move"] = r["share"] - p["share"]
+                e += f", {r['move'] * 100:+.1f} points against {_fyl(prev_fy)}"
+            entries.append(e + ")")
+        page = regs[0]["page"]
+        out["parts"].append(f"Revenue by region ({_fyl(fy)}, annual report segment note page {page}, consolidated; "
+                            f"shares are of the regions' total {_cr(total)}), largest first: " + "; ".join(entries) + ".")
+        if prev is None:
+            out["parts"].append(f"Change in share against {_fyl(prev_fy)}: not computed ({_fyl(prev_fy)} region rows "
+                                "not all verified).")
+            out["gaps"].append(f"revenue by region: {_fyl(prev_fy)} not verified, no change in share")
+        home = next((r for r in regs if r["name"].lower() == HOME), None)
+        if home:
+            out["features"]["bm_home_revenue_share"] = home["share"]
+            out["parts"].append(f"India {_pct(home['share'])} of revenue by region; outside India "
+                                f"{_pct(1 - home['share'])}.")
+        else:
+            out["parts"].append("India share: not shown apart in the note.")
+        out["features"]["bm_top_region_share"] = regs[0]["share"]
+        out["regions"], out["fy"], out["geo_done"] = regs, fy, True
+        out["evidence"].append(("geography_revenue", fy))
+        lim_out, lim_move = lim["limits"]["region_outside_home_share"], lim["limits"]["region_share_move"]
+        for r in regs:
+            if r["name"].lower() != HOME and above(round(r["share"], 9), lim_out):
+                out["checks"].append(f"Check: one region outside India ({r['name']}) is {_pct(r['share'])} of revenue, "
+                                     f"above {_pct(lim_out)}.")
+            if r.get("move") is not None and above(round(abs(r["move"]), 9), lim_move):  # 9 places: no float noise
+                out["checks"].append(f"Check: the share of {r['name']} moved {r['move'] * 100:+.1f} points in a year "
+                                     f"({_fyl(prev_fy)} to {_fyl(fy)}), more than {lim_move * 100:.0f} points.")
+    ver = sorted((r for r in major if r["verified"] is True and r["value_text"] in ("yes", "no")),
+                 key=lambda r: r["fiscal_year_end"], reverse=True)
+    if not ver:
+        out["parts"].append(f"Large customers: {GEO_NOT_FOUND}.")
+        out["gaps"].append(f"customers above 10% of revenue: {GEO_NOT_FOUND}")
+        return out
+    m = ver[0]
+    from smt.analysts.forensic_notes import short_quote
+    out["parts"].append(f"Large customers ({_fyl(m['fiscal_year_end'])}, page {m['page']}): {m['value_text']}, in the "
+                        f"company's words {short_quote(m['quote'])}")
+    out["features"]["bm_major_customer"] = 1.0 if m["value_text"] == "yes" else 0.0
+    out["customer_done"] = True
+    out["evidence"].append(("major_customer", m["fiscal_year_end"]))
+    if m["value_text"] == "yes":
+        out["checks"].append(f"Check: a customer is at {_pct(lim['limits']['major_customer_share'])} or more of revenue "
+                             f"(the company's own sentence, page {m['page']}).")
+    return out
+
+
 def _pct(v: float) -> str:
     return f"{v:.1%}"
 
@@ -127,13 +245,18 @@ def business_model(ctx: AnalystContext) -> AnalystReport:
     b = _base(ctx)
     lender = b is not None and b.st.label == LENDER
     rows = load_segments(ctx.lake, ctx.instrument_id, ctx.as_of)
-    gaps = [NOT_DONE.rstrip(".")]
+    lim = load_limits()
+    geo = geography_view(ctx, lim)
+    nd = not_done(geo["geo_done"], geo["customer_done"])
+    geo_text = " ".join(geo["parts"] + geo["checks"])
+    gaps = [nd.rstrip(".")] + geo["gaps"]
     if rows:
         basis = any(r["consolidated"] for r in rows)
         rows = [r for r in rows if r["consolidated"] == basis]
     if not rows:
         return _report(ctx, "Business mix: no segment figures in the results filings loaded for this stock; not "
-                       f"computed. {NOT_DONE}", gaps + ["segments: no segment figures filed or loaded"], [], b=b)
+                       f"computed. {geo_text} {nd}", gaps + ["segments: no segment figures filed or loaded"], [],
+                       geo["features"], b=b, facts=geo["evidence"])
     last = max(r["period_end"] for r in rows)
     window = quarter_ends(last, 4)
     loaded = {r["period_end"] for r in rows}
@@ -151,7 +274,7 @@ def business_model(ctx: AnalystContext) -> AnalystReport:
     gaps += [f"segments, quarter {s} (not used)" for s in skipped]
     if not used:
         parts.append("Not computed: no reconciled quarter in the latest 4.")
-        return _report(ctx, " ".join(parts + [NOT_DONE]), gaps, [], b=b)
+        return _report(ctx, " ".join(parts + [geo_text, nd]), gaps, [], geo["features"], b=b, facts=geo["evidence"])
     if len(used) < 4:
         parts.append(f"Figures cover {len(used)} quarter(s) only, not 12 months.")
     segs = mix(rows, used)
@@ -193,7 +316,6 @@ def business_model(ctx: AnalystContext) -> AnalystReport:
                 shown.append(f"{item} not filed for {', '.join(map(str, miss))}" if miss else
                              f"{item} {_cr(sum(got.values()))}")  # missing stays missing, never zero
             parts.append(f"Unallocated line '{name}' (left out of the shares): {', '.join(shown)}.")
-    lim = load_limits()
     feats, checks = {"bm_segment_count": len([r for r in rows if r["period_end"] == used[-1]
                                               and r["line_kind"] == "segment" and r["item"] == "revenue"])}, []
     if c["top"] is not None:
@@ -228,8 +350,10 @@ def business_model(ctx: AnalystContext) -> AnalystReport:
     parts.append(yoy(rows, last, loaded))
     parts.append(f"Limits are {lim['label']}.")
     parts += checks
-    parts.append(NOT_DONE)
-    return _report(ctx, " ".join(p for p in parts if p), gaps, used, feats)
+    parts.append(geo_text)
+    parts.append(nd)
+    return _report(ctx, " ".join(p for p in parts if p), gaps, used, {**feats, **geo["features"]},
+                   facts=geo["evidence"])
 
 
 def yoy(rows: list[dict], last: date, loaded: set[date]) -> str:
@@ -251,7 +375,7 @@ def yoy(rows: list[dict], last: date, loaded: set[date]) -> str:
     return "Year on year by segment (revenue, 12 months against the 12 months before): " + "; ".join(out) + "."
 
 
-def _report(ctx, finding, gaps, used, features=None, b=None) -> AnalystReport:
+def _report(ctx, finding, gaps, used, features=None, b=None, facts=()) -> AnalystReport:
     """Evidence: the reconciled segment quarters used; when none is used, the results filing that was looked in."""
     for name, value in (features or {}).items():
         if value is not None:
@@ -263,5 +387,7 @@ def _report(ctx, finding, gaps, used, features=None, b=None) -> AnalystReport:
         known = max(r["published_at"] for r in b.fin.rows).date()
         ev = [Evidence(id=f"financials:{ctx.instrument_id}:{b.q}", source_type="filing",
                        ref=f"financials/{ctx.instrument_id}/{b.q}", as_of=min(known, ctx.as_of))]
+    ev += [Evidence(id=f"report_facts:{ctx.instrument_id}:{item}:{fy}", source_type="filing",
+                    ref=f"report_facts/{ctx.instrument_id}/{item}/{fy}", as_of=ctx.as_of) for item, fy in facts]
     return AnalystReport(analyst_id=AID, unit=UNIT, kind=AnalystKind.CODE, symbol=ctx.symbol, as_of=ctx.as_of,
                          finding=finding, views=neutral_views(), evidence=ev, could_not_check=gaps)

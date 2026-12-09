@@ -244,6 +244,9 @@ REPORT_FACT_ITEMS = frozenset({
     "one_off_item",
     # found by code search, no LLM (yes|no in value_text, quote = first sentence of the matter or section)
     "contingent_unquantified_matter", "auditor_other_matter",
+    # business model part 2 (9 Dec 2026): one row per region and year (entry_ref = the region as printed, without
+    # footnote marks; value = revenue, INR); major_customer: yes|no in value_text, found by code (quote = the sentence)
+    "geography_revenue", "major_customer",
 })
 
 # Clean-up items read from annual reports by the LLM, each with the exact quote and page it came from.
