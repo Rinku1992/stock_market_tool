@@ -316,15 +316,18 @@ def geography(argv: list[str]) -> None:
     years = [args.fy_end, args.fy_end.replace(year=args.fy_end.year - 1)]
     known = (args.filed_on + timedelta(days=1)) if args.filed_on else date.today()
     fin = Fin(load_financials(lake, isin, known, consolidated=True), "consolidated")
-    filed = {}
+    filed, other = {}, {}
     for fy in years:
         v, how = fy_total(fin, fy, "revenue")
         filed[str(fy)] = None if v is None else v / 1e7
         print(f"  filed revenue from operations {fy}: {'not loaded' if v is None else f'Rs {v / 1e7:,.0f} crore'} ({how})")
+        o, how_o = fy_total(fin, fy, "other_income")  # for a table on the basis "revenue including other income"
+        other[str(fy)] = None if o is None else o / 1e7
+        print(f"  filed other income {fy}: {'not loaded' if o is None else f'Rs {o / 1e7:,.0f} crore'} ({how_o})")
     pdf = Path(args.pdf)
     ex = Extraction(args.symbol.upper(), isin, pdf.name, hashlib.sha256(pdf.read_bytes()).hexdigest(), args.fy_end,
                     args.filed_on, llm.model_for("report_facts"), code_rows=[major_customer_by_code(pages, note)],
-                    refs={"filed_revenue_crore": filed})
+                    refs={"filed_revenue_crore": filed, "filed_other_income_crore": other})
     if geo is not None:
         sent = {geo: pages[geo - 1]}
         text = llm.complete(task="report_facts", system=GEO_SYSTEM, prompt=build_geo_prompt(args.symbol.upper(), years,
@@ -346,7 +349,8 @@ def geography(argv: list[str]) -> None:
                   f"    quote: {i['quote']!r}")
         for fy, r in result.items():
             print(f"  {fy}: {'all checks pass' if r['ok'] else 'NOT CONFIRMABLE'}; {r['summary'] or '-'}"
-                  + (f"; problems: {'; '.join(r['problems'])}" if r["problems"] else ""))
+                  + (f"; problems: {'; '.join(r['problems'])}" if r["problems"] else "")
+                  + (f"; stored as: {r['value_text']}" if r.get("value_text") else ""))
     print_rows([r for r in fact_rows(ex)])
 
 

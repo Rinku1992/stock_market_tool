@@ -1303,3 +1303,100 @@ Newest at the bottom. One entry per choice, with the reason.
      old verified row current). Now a year is used, and geoconfirm confirms it, only when all its rows come from one
      raw payload (a confirmed row points back to it). Test added.
   3. report_facts evidence was dated by the run; now by the row it points to (earliest of that and as_of). Test added.
+
+## Owner's decisions on business model part 2, and capital allocation (9 Dec 2026)
+
+- **Decision 1, basis "revenue including other income" (owner, 9 Dec 2026).** A region table may be confirmed on that
+  basis when its heading says so (code reads the heading: "including other income") and its rows add up, within 0.5%,
+  to filed revenue from operations plus filed other income for that year. Filed other income is now saved in the raw
+  payload next to filed revenue (Extraction.refs "filed_other_income_crore"), so a re-parse gives the same answer. The
+  basis is stored on each row in value_text ("basis <basis>; <how reconciled>") and printed ("Region table basis
+  (FY26): Revenue (including other income), as the table heading says; ..."); shares are of the table's own total.
+  Any other stated basis still stops the confirmation. Missing other income: not reconciled (never zero).
+  TITAN FY26: 83,768 + 4,368 = 88,136 = printed total = revenue from operations 87,584 + other income 552 (difference
+  0.00%): confirmed on the owner's behalf.
+- **Decision 2, printed total only (owner, 9 Dec 2026).** When filed revenue for a year is not loaded, the year may be
+  confirmed only if its regions add up EXACTLY (to the rupee) to the total printed in the same table and the total
+  line reads as one amount per year column with no gap (code reads it from the page, so it is on the page word for
+  word). Labelled "reconciled to the printed total only". A number printed with a gap is read as one number when it
+  equals the LLM's value and sits in its year's column; the year then passes only when the rows equal the printed
+  total exactly (also when filed revenue is loaded). TCS FY25: 1,27,870 + 79,487 + 22,060 + 25,907 = 2,55,324 = printed
+  total exactly ("25 907" read as one number): confirmed. TITAN FY25 (basis revenue including other income): 58,368 +
+  2,574 = 60,942 = printed total exactly: confirmed. Both extractions were re-run from the LLM cache (0 tokens).
+- **Change in share now runs.** TCS FY26 against FY25: Americas 50.6% (+0.5 points), Europe 32.8% (+1.6), Others
+  10.8% (+0.6), India 5.9% (-2.7); no move above 5 points. TITAN: India 95.0% (-0.7 points), Others 5.0% (+0.7). A year
+  pair on two different bases gets no change in share ("not computed", tested).
+- **As-of note.** The confirmations were made after the 9 Dec market close (10:00 UTC), so a run as of 9 Dec does not
+  see them; the real run below is as of 10 Dec (look-ahead rule unchanged).
+
+### Capital allocation: what is filed (Part A, code only)
+
+- The cash flow statement is filed with the half-year (Sep) and full-year (Mar) results only. For TCS, TITAN and
+  M&MFIN (consolidated) the three statements loaded are H1 FY26, FY26 and H1 FY27. Every filed cash flow fact is
+  already in the lake (the adapter stores every non-dimension fact; a scan of the stored raw XML found no cash flow tag
+  missing from financials). Nothing new was stored. Proof: financials 7,128 rows, sha256 dbfddcac323a223a before and
+  after; report_facts' 402 earlier rows unchanged (b3e2cf928dcac5f4), 22 rows appended by the geography re-run and
+  confirmations. Backup: data/lake_backup_2026-12-09.
+- Tags used: operating cash cfo; capex = capex (PPE) + capex_intangibles; purchase of investments = OtherCashPayments
+  ToAcquireEquityOrDebtInstrumentsOfOtherEntities + ...InterestsInJointVentures; sale of investments = the matching
+  OtherCashReceipts tags; acquisitions = CashFlowsUsedInObtainingControlOfSubsidiariesOrOtherBusinesses; dividends
+  dividends_paid; buybacks PaymentsToAcquireOrRedeemEntitysShares; borrowings raised = ProceedsFromBorrowings +
+  ProceedsFromIssuingDebenturesNotesBondsEtc; debt repaid RepaymentsOfBorrowings; lease payments PaymentsOfLease
+  Liabilities; interest paid interest_paid (financing; InterestPaidClassifiedAsOperatingActivities is shown apart as
+  "inside operating cash", M&MFIN files its interest there); shares issued = ProceedsFromIssuingShares +
+  ProceedsFromExerciseOfStockOptions; net change in cash IncreaseDecreaseInCashAndCashEquivalentsBeforeEffectOfExchange
+  RateChanges (stored under statement "pl": its name has no cash flow hint; left as stored).
+- Statement check (operating + investing + financing = net change, within Rs 1 crore): all nine statements add up
+  exactly (TCS FY26 52,094 - 12,845 - 42,133 = -2,884; TITAN H1 FY27 -11,177 + 947 + 10,047 = -183; M&MFIN FY26
+  -12,772 + 770 + 10,637 = -1,365).
+
+### Capital allocation: the analyst (capital_allocation, equity research; facts and Check lines, views neutral)
+
+- **Windows.** The latest 12 months (earnings_power's rule: half year + last full year - half year a year earlier) and
+  the last full year; printed once when they are the same. Every statement a window uses must pass the check, else
+  nothing is computed for that window.
+- **Amounts as filed.** A tag not filed is "not filed", never zero. A filed zero is read as zero: the integrated filing
+  template lists every line and these are flows where zero is plausible (no buyback, no acquisition). Owners' profit for
+  the same window (4 quarters, or the filed full-year figure); when it is not available the shares of profit are not
+  computed (the full year to Mar 2026 needs the Jun 2025 quarter, which is loaded; for older years it is not).
+- **Borrowing gross on both sides.** Borrowings raised is a source and debt repaid a use; net new borrowing
+  (raised - repaid) is its own line, so nothing is netted twice. Lines the filing does not itemise are shown as
+  "not itemised" (section total minus the lines listed), never dropped (TCS puts bank deposits there: -306 crore for
+  the 12 months).
+- **Free cash flow** = operating cash - capex (PPE + intangibles), the same figure and label as earnings_power; the
+  consistency check now compares "free cash flow" between analysts, keyed by its window (12 months, half year, year),
+  because financial_trend prints a half-year figure with the same end date. Free cash flow after lease payments = that
+  - lease payments (Ind AS 116 puts lease principal in financing).
+- **Payout** = (dividends + buybacks) / owners' profit, and / free cash flow (only when free cash flow is positive).
+- **Share count** from valuation.share_counts (paid-up capital / face value, the existing corporate action rule; the
+  old share_count now reads from it, same result). Change over a year when a count a year earlier exists; a jump above
+  20% means a suspected split or bonus and "not computed".
+- **Net debt change** with financial_trend's definitions on the balance sheet a year before the window's end and at
+  its end; including leases and gold on loan only when those figures exist for both dates. The full year to Mar 2026
+  needs the Mar 2025 balance sheet: not loaded, so not computed.
+- **Lenders**: dividends, buybacks and share count only (lending is operating cash, borrowing is the raw material); no
+  Check on borrowing. **Real estate**: everything, with a note that cash flows are lumpy.
+- **Odd numbers.** A gross line below zero (the 12-month sum when the half year a year earlier filed more than the full
+  year that contains it) is printed as it is with "not verified". TCS purchase of investments: H1 FY26 250, FY26 0,
+  H1 FY27 0, so Rs -250 crore for the 12 months.
+- **Features (new):** ca_payout_to_profit, ca_payout_to_fcf, ca_net_borrowing_to_ocf, ca_share_count_change,
+  ca_fcf_after_leases (latest 12 months). Lenders: ca_share_count_change only. No existing feature changed.
+- **Limits (capital_allocation_limits.json v2026-12-09, starting values, judgement not measured).** payout_to_fcf 1.00;
+  net_borrowing_to_ocf 1.00; share_count_rise 0.02; acquisitions_to_ocf 0.25 (strictly above gives a Check; rounded to
+  9 places first). Without a limit: dividends or buybacks paid while free cash flow is negative; net new borrowing or
+  acquisitions above zero while operating cash is zero or negative.
+- **Not done yet** (printed): return earned on past acquisitions, buyback price against value, a multi-year record
+  (they need more years of filings and other documents).
+- **Page:** a "Where the cash went" block after Cash: payout rows, free cash flow after leases, net new borrowing /
+  operating cash, share count change, a sources and uses table per window, and the analyst's notes.
+- **Real run (as of 10 Dec 2026).** TCS, 12 months to Sep 2026: operating cash Rs 52,951 crore, capex 4,264,
+  acquisitions 6,750, dividends 40,538 (78.5% of owners' profit Rs 51,608 crore, 83.3% of free cash flow Rs 48,687
+  crore = earnings_power's figure), lease payments 1,960, free cash flow after leases 46,727; no borrowing; share count
+  362.00 crore, +0.0%; net debt before leases -53,282 to -54,640. No Check. TITAN, 12 months to Sep 2026: operating
+  cash Rs -9,031 crore, free cash flow -10,082, dividends 1,331, borrowings raised 15,569, repaid 1,391 (net +14,178);
+  net debt before leases 6,182 to 21,622. Checks: dividends paid while free cash flow was negative; net new borrowing
+  while operating cash was negative. M&MFIN (lender): dividends Rs 1,043 crore, buybacks 0, share count +0.0%. Re-checker
+  and consistency: no FAIL on any of the three pages (free cash flow, owners' profit and share count agree).
+- **Open items.** Load FY25 results (full-year net debt change, share count change and owners' profit for older years;
+  a second full year to compare). Return on past acquisitions and buyback price against value. Lease-inclusive net debt
+  change needs FY25 finance costs for the lease check.

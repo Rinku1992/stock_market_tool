@@ -14,8 +14,8 @@ from smt.analysts.business_model import business_model, load_limits
 from smt.data.adapter import ingest
 from smt.data.lake import Lake
 from smt.sources.annual_report import Extraction, ReportFactsRecord, fact_rows
-from smt.sources.geography import (PASS_PREFIX, column_years, geo_rows, major_customer_by_code, row_amounts,
-                                   segment_note_pages)
+from smt.sources.geography import (PASS_PREFIX, REC_FILED, REC_FILED_OI, REC_PRINTED, column_years, geo_rows,
+                                   major_customer_by_code, row_amounts, segment_note_pages)
 from smt.sources.owner_review import OwnerConfirmation, current_facts
 from smt.store import FeatureStore
 
@@ -42,15 +42,18 @@ GOOD = [("Americas (1)", FY26, "600", "Americas (1)  600  500"), ("Americas (1)"
         ("India", FY26, "400", "India  400  300"), ("India", FY25, "300", "India  400  300")]
 
 
-def extraction(text: str, rows: list[tuple], filed=(1000.0, 800.0), code_rows=None) -> Extraction:
+def extraction(text: str, rows: list[tuple], filed=(1000.0, 800.0), code_rows=None, other=None) -> Extraction:
+    refs = {"filed_revenue_crore": {str(FY26): filed[0], str(FY25): filed[1]}}
+    if other is not None:
+        refs["filed_other_income_crore"] = {str(FY26): other[0], str(FY25): other[1]}
     ex = Extraction("TESTCO", ISIN, "t.pdf", "ab" * 32, FY26, date(2026, 5, 15), "model-x", code_rows=code_rows or [],
-                    refs={"filed_revenue_crore": {str(FY26): filed[0], str(FY25): filed[1]}})
+                    refs=refs)
     ex.calls.append({"items": ["geography_revenue"], "pages": {"7": text}, "response": answer(rows), "kind": "geo_items"})
     return ex
 
 
-def result(text, rows=GOOD, filed=(1000.0, 800.0)):
-    ex = extraction(text, rows, filed)
+def result(text, rows=GOOD, filed=(1000.0, 800.0), other=None):
+    ex = extraction(text, rows, filed, other=other)
     return geo_rows(ex, ex.calls[0], YEARS)
 
 
@@ -89,17 +92,57 @@ def test_no_printed_total_is_said_and_still_reconciles():
 
 
 def test_filed_revenue_not_loaded_is_not_reconciled():
-    _, _, res = result(page(TABLE), filed=(1000.0, None))
+    # owner's decision 2 (9 Dec 2026): without filed revenue, only an EXACT match to the printed total confirms
+    _, _, res = result(page(TABLE, total=None), filed=(1000.0, None))
     assert res[FY26]["ok"] and not res[FY25]["ok"]
-    assert "revenue from operations for FY25 is not loaded from the filed results; not reconciled" in res[FY25]["problems"]
+    assert ("revenue from operations for FY25 is not loaded from the filed results, and the regions do not equal a "
+            "printed total exactly; not reconciled") in res[FY25]["problems"]
+    # 500 + 300 = 800 against a printed 801: inside the rounding allowance, but not exact
+    _, _, res = result(page(TABLE, total="Total  1,000  801"), filed=(1000.0, None))
+    assert not res[FY25]["ok"] and res[FY25]["value_text"] is None
+
+
+def test_printed_total_only_when_filed_revenue_is_not_loaded():
+    rows, _, res = result(page(TABLE), filed=(1000.0, None))
+    assert res[FY26]["ok"] and res[FY25]["ok"]
+    assert res[FY25]["value_text"] == f"basis revenue from operations; {REC_PRINTED}"
+    assert res[FY26]["value_text"] == f"basis revenue from operations; {REC_FILED}"
+    assert "filed revenue from operations for FY25 not loaded: reconciled to the printed total only" in res[FY25]["summary"]
+    fy25 = [r for r in rows if r["fiscal_year_end"] == FY25]
+    assert all(r["check_note"].startswith(PASS_PREFIX) and r["value_text"].endswith(REC_PRINTED) for r in fy25)
 
 
 def test_a_different_basis_is_not_confirmed():
-    # TITAN: "Revenue (including other income)" above the rows; the difference is printed
-    _, _, res = result(page(TABLE, heading="Revenue (including other income)\n"), filed=(990.0, 800.0))
+    # a basis other than "including other income" still stops the confirmation
+    _, _, res = result(page(TABLE, heading="Revenue (net of discounts)\n"), filed=(1000.0, 800.0))
     assert not res[FY26]["ok"] and not res[FY25]["ok"]
-    assert "the table states a different basis: 'Revenue (including other income)'" in res[FY26]["problems"]
-    assert "filed revenue from operations Rs 990 crore (difference +1.01%)" in res[FY26]["summary"]
+    assert "the table states a different basis: 'Revenue (net of discounts)'" in res[FY26]["problems"]
+    assert "filed revenue from operations Rs 1,000 crore (difference +0.00%)" in res[FY26]["summary"]
+
+
+def test_basis_including_other_income():
+    # owner's decision 1 (9 Dec 2026), TITAN layout: regions 1,000 = revenue 990 + other income 10
+    head = "Revenue (including other income)\n"
+    rows, _, res = result(page(TABLE, heading=head), filed=(990.0, 790.0), other=(10.0, 10.0))
+    assert res[FY26]["ok"] and res[FY25]["ok"]
+    assert res[FY26]["value_text"] == f"basis Revenue (including other income); {REC_FILED_OI}"
+    assert ("filed revenue from operations Rs 990 crore + other income Rs 10 crore = Rs 1,000 crore (difference +0.00%)"
+            in res[FY26]["summary"])
+    assert all(r["value_text"].endswith(REC_FILED_OI) for r in rows)
+    # against revenue + other income 1,006 (0.6% off): not confirmed; 1,005 (0.497%) is inside
+    _, _, res = result(page(TABLE, heading=head), filed=(996.0, 790.0), other=(10.0, 10.0))
+    assert not res[FY26]["ok"]
+    assert ("regions differ from filed revenue from operations Rs 996 crore + other income Rs 10 crore = Rs 1,006 crore "
+            "by -6 crore (-0.60%), more than 0.5%") in res[FY26]["problems"]
+    assert result(page(TABLE, heading=head), filed=(995.0, 790.0), other=(10.0, 10.0))[2][FY26]["ok"]
+    # other income not loaded: not reconciled (never zero)
+    _, _, res = result(page(TABLE, heading=head), filed=(990.0, 790.0))
+    assert not res[FY26]["ok"]
+    assert ("the table is 'Revenue (including other income)' and other income for FY26 is not loaded from the filed "
+            "results; not reconciled") in res[FY26]["problems"]
+    # filed revenue not loaded: the printed-total rule, basis kept
+    _, _, res = result(page(TABLE, heading=head), filed=(990.0, None), other=(10.0, None))
+    assert res[FY25]["value_text"] == f"basis Revenue (including other income); {REC_PRINTED}"
 
 
 def test_year_check_on_region_rows():
@@ -115,17 +158,38 @@ def test_year_check_on_region_rows():
     assert all((i["why"] or "").startswith("year check failed") for i in items)
 
 
-def test_number_with_a_gap_is_not_verified():
-    # TCS FY26 report, page 226: "Others  28,781  25 907"
-    text = page("Americas  6,000  5,000\nOthers  4,000  3 000", total="Total  10,000  8,000")
-    assert row_amounts("Others  28,781  25 907", "Others") == [(28781, False, "28,781"), (25907, True, "25 907")]
-    rows = [("Americas", FY26, "6,000", "Americas  6,000  5,000"), ("Americas", FY25, "5,000", "Americas  6,000  5,000"),
+GAP_ROWS = [("Americas", FY26, "6,000", "Americas  6,000  5,000"), ("Americas", FY25, "5,000", "Americas  6,000  5,000"),
             ("Others", FY26, "4,000", "Others  4,000  3 000"), ("Others", FY25, "3,000", "Others  4,000  3 000")]
-    _, items, res = result(text, rows, filed=(10000.0, 8000.0))
+
+
+def test_number_with_a_gap_is_not_verified():
+    # TCS FY26 report, page 226: "Others  28,781  25 907". Read as one number, 3,000 does NOT make the rows equal the
+    # printed total 8,001 exactly (inside the rounding allowance, but the gap rule needs exact): not verified
+    text = page("Americas  6,000  5,000\nOthers  4,000  3 000", total="Total  10,000  8,001")
+    assert row_amounts("Others  28,781  25 907", "Others") == [(28781, False, "28,781"), (25907, True, "25 907")]
+    _, items, res = result(text, GAP_ROWS, filed=(10000.0, None))
     assert [i["why"] for i in items][2] is None  # the FY26 number in the same row is fine
-    assert items[3]["why"] == "the number shows a gap in the PDF text ('3 000'); not verified"
-    assert items[3]["value"] is None
+    assert items[3]["why"] is None and items[3]["gap"] == "3 000"
     assert res[FY26]["ok"] and not res[FY25]["ok"]
+    assert ("a number printed with a gap may be read as one number only when the rows then equal the printed total "
+            "exactly") in res[FY25]["problems"]
+    # also with filed revenue loaded and inside 0.5%: the gap rule still needs the printed total exactly
+    _, _, res = result(text, GAP_ROWS, filed=(10000.0, 8000.0))
+    assert not res[FY25]["ok"]
+    # the LLM gives another value for the gap number: it fails the number check, nothing is read as one number
+    _, items, _ = result(text, GAP_ROWS[:3] + [("Others", FY25, "3,001", "Others  4,000  3 000")], filed=(10000.0, None))
+    assert items[3]["why"] == "value 3001 is not a number in the quote" and items[3]["value"] is None
+
+
+def test_number_with_a_gap_that_makes_the_total_exact():
+    # owner's decision 2: read as one number, 3,000 makes 5,000 + 3,000 = 8,000 = printed total exactly
+    text = page("Americas  6,000  5,000\nOthers  4,000  3 000", total="Total  10,000  8,000")
+    rows, _, res = result(text, GAP_ROWS, filed=(10000.0, None))
+    assert res[FY25]["ok"]
+    assert "read as one number: Others '3 000'" in res[FY25]["summary"]
+    assert res[FY25]["value_text"] == f"basis revenue from operations; {REC_PRINTED}"
+    assert {r["entry_ref"]: r["value"] / 1e7 for r in rows if r["fiscal_year_end"] == FY25} == {"Americas": 5000,
+                                                                                                  "Others": 3000}
 
 
 def test_footnote_marks_and_note_references_are_not_amounts():
@@ -187,12 +251,13 @@ def test_major_customer_not_found_is_never_no():
 AS_OF = date(2026, 12, 9)
 
 
-def stored_lake(tmp_path, text=None, rows=GOOD, confirm=(FY26, FY25), customer="no", confirmed_at=None):
+def stored_lake(tmp_path, text=None, rows=GOOD, confirm=(FY26, FY25), customer="no", confirmed_at=None,
+                filed=(1000.0, 800.0), other=None):
     lake = Lake(tmp_path / "lake")
     sentence = {"no": "No single customer represents 10% or more of the Group’s total revenue.",
                 "yes": "Revenue from one customer was 12% of the Group’s total revenue, above 10%."}.get(customer)
     code = [major_customer_by_code([NOTE.format(sentence=sentence)])] if sentence else []
-    ex = extraction(text or page(TABLE), rows, code_rows=code)
+    ex = extraction(text or page(TABLE), rows, code_rows=code, filed=filed, other=other)
     ingest(ReportFactsRecord(ex), lake)
     at = confirmed_at or datetime(2026, 12, 8, 6, tzinfo=timezone.utc)
     for r in current_facts(lake, ISIN):
@@ -367,3 +432,50 @@ def test_evidence_is_dated_by_the_row_not_the_run(tmp_path):
     r, _ = analyse(stored_lake(tmp_path), as_of=date(2026, 12, 20))
     ev = [e for e in r.evidence if e.ref.startswith("report_facts/")]
     assert {e.as_of for e in ev} == {date(2026, 12, 8)}
+
+
+# ---------------------------------------------------------------- the owner's two decisions, in the analyst
+
+def test_analyst_change_in_share_with_a_year_reconciled_to_the_printed_total_only(tmp_path):
+    # decision 2: FY25 revenue not loaded; 500 + 300 = 800 = printed total exactly, so FY25 is confirmed and the change
+    # in share runs
+    r, _ = analyse(stored_lake(tmp_path, filed=(1000.0, None)))
+    assert "Americas Rs 600 crore (60.0%, -2.5 points against FY25)" in r.finding
+    assert "Region table basis (FY25): revenue from operations; reconciled to the printed total only." in r.finding
+    assert "Region table basis (FY26)" not in r.finding  # plain basis, reconciled to filed revenue: nothing to add
+    assert "Change in share against FY25: not computed" not in r.finding
+
+
+def test_analyst_basis_including_other_income_is_printed(tmp_path):
+    # decision 1: regions 1,000 = revenue 990 + other income 10; FY25 800 = 790 + 10. Shares of the table's own total
+    head = "Revenue (including other income)\n"
+    r, feats = analyse(stored_lake(tmp_path, text=page(TABLE, heading=head), filed=(990.0, 790.0), other=(10.0, 10.0)))
+    assert ("Region table basis (FY26): Revenue (including other income), as the table heading says; reconciled to "
+            "filed revenue from operations plus other income.") in r.finding
+    assert "shares are of the regions' total Rs 1,000 crore" in r.finding
+    assert feats["bm_top_region_share"] == pytest.approx(0.60)
+    assert "-2.5 points against FY25" in r.finding
+
+
+def test_analyst_two_years_on_different_bases_give_no_change_in_share(tmp_path):
+    # FY26 from a report whose table includes other income; FY25 from another report on plain revenue
+    head = "Revenue (including other income)\n"
+    lake = stored_lake(tmp_path, text=page(TABLE, heading=head), filed=(990.0, 790.0), other=(10.0, 10.0),
+                       confirm=(FY26,))
+    ex = extraction(page(TABLE), GOOD)
+    ex.pdf_sha256 = "cd" * 32
+    ingest(ReportFactsRecord(ex), lake)
+    for r in current_facts(lake, ISIN):
+        if r["item"] == "geography_revenue" and r["fiscal_year_end"] == FY25:
+            ingest(OwnerConfirmation(r, "t", confirmed_at=datetime(2026, 12, 8, 7, tzinfo=timezone.utc)), lake)
+    r, _ = analyse(lake)
+    assert ("Change in share against FY25: not computed (the two years' tables have different bases: Revenue "
+            "(including other income); revenue from operations).") in r.finding
+    assert "points against FY25" not in r.finding and "moved" not in r.finding
+
+
+def test_page_shows_the_region_basis_note(tmp_path):
+    import re as _re
+    r, _ = analyse(stored_lake(tmp_path, filed=(1000.0, None)))
+    assert _re.findall(r"Region table basis \(FY\d\d\): [^.]*\.", r.finding) == [
+        "Region table basis (FY25): revenue from operations; reconciled to the printed total only."]

@@ -1,0 +1,12 @@
+{
+  "name": "capital_allocation_limits",
+  "version": "2026-12-09",
+  "label": "starting values, judgement not measured",
+  "limits": {
+    "payout_to_fcf": 1.00,
+    "net_borrowing_to_ocf": 1.00,
+    "share_count_rise": 0.02,
+    "acquisitions_to_ocf": 0.25
+  },
+  "note": "Limits for the capital_allocation analyst's 'Check:' lines, each for the latest 12 months and the last full year. A value strictly above its limit gives a Check. payout_to_fcf: (dividends + buybacks) / free cash flow. net_borrowing_to_ocf: net new borrowing (raised - repaid) / operating cash. share_count_rise: the share count's change over a year. acquisitions_to_ocf: cash paid to obtain control of subsidiaries or businesses / operating cash. Without a limit: dividends or buybacks paid while free cash flow is negative always give a Check. When operating cash is zero or negative, net new borrowing or acquisitions above zero give a Check. Judgement, not measured from outcomes; the owner may change them (new version, old kept in history/)."
+}
