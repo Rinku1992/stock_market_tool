@@ -14,7 +14,7 @@ features (to compare) and their report text (for the consistency check).
    borrowings, cash, EV before leases (those a playbook drops are skipped). Tolerance: 0.5% for amounts;
    0.05 in the unit shown for ratios (P/E and P/B in x, ROE in percentage points). Critical: market value,
    12-month profit and EV. A critical fail is a review veto.
-3. Consistency: a quantity printed by two analysts (borrowings, cash, net debt, profit, shares) under the same
+3. Consistency: a quantity printed by two analysts (borrowings, cash, net debt, profit, free cash flow, shares) under the same
    label for the same date must be equal. A clash is a fail.
 """
 
@@ -284,7 +284,8 @@ def recheck(lake, store, iid: str, as_of: date, stock_type: str | None) -> list[
 
 _DATE = r"\d{4}-\d{2}-\d{2}"
 _AMOUNT = re.compile(r"(?P<label>total borrowings|borrowings|cash, bank balances and current investments|"
-                     r"cash and current investments|net debt|reported profit|owners' profit) Rs (?P<v>-?[\d,]+) crore")
+                     r"cash and current investments|net debt|reported profit|owners' profit|free cash flow) "
+                     r"Rs (?P<v>-?[\d,]+) crore")
 _SHARES = re.compile(r"(?P<v>[\d,.]+) crore shares from the filing for (?P<d>" + _DATE + ")")
 
 
@@ -307,6 +308,9 @@ def _printed(r: AnalystReport) -> list[tuple[tuple, str]]:
                 before = re.findall(_DATE, s[:m.start()])
                 d = after.group(0) if after else (before[-1] if before else None)
             view = ""
+            if label == "free cash flow":  # the window is part of the label: a half year and 12 months share an end date
+                w = re.search(r"(12 months|half year|nine months|quarter|year) to " + _DATE, s)
+                view = w.group(1) if w else "window not stated"
             if label == "net debt":
                 view = ("including leases and gold on loan" if "including leases and gold on loan" in low else
                         "including leases" if "including leases" in low else "before leases")

@@ -139,7 +139,15 @@ def load_fin(ctx: AnalystContext) -> Fin | None:
 
 
 def share_count(f: Fin) -> tuple[float | None, date | None, list[str]]:
-    """Latest usable share count, its filing date, and flags.
+    """Latest usable share count, its filing date, and flags (rules in share_counts)."""
+    counts, flags = share_counts(f)
+    if not counts:
+        return None, None, flags
+    return counts[-1][1], counts[-1][0], flags
+
+
+def share_counts(f: Fin) -> tuple[list[tuple[date, float]], list[str]]:
+    """Every usable (filing date, share count), oldest first, and flags.
 
     1. count = paid-up capital / face value from each filing's quarter.
     2. Where the filing also has a balance sheet, its share capital must agree within 2%; if not, the
@@ -173,9 +181,7 @@ def share_count(f: Fin) -> tuple[float | None, date | None, list[str]]:
             flags.append(f"share count changed {n1 / n0 - 1:+.0%} between {d0} and {d1}: likely a split or bonus, "
                          f"so only share counts from {d1} on are used")
             counts = [(d, n) for d, n in counts if d >= d1]
-    if not counts:
-        return None, None, flags
-    return counts[-1][1], counts[-1][0], flags
+    return counts, flags
 
 
 @dataclass

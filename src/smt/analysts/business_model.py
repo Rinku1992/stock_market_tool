@@ -157,8 +157,18 @@ def region_year(rows: list[dict], fy: date) -> list[dict] | None:
     total = sum(r["value"] for r in mine)
     if total <= 0:
         return None
-    return sorted(({"name": r["entry_ref"], "value": r["value"], "share": r["value"] / total, "page": r["page"]}
-                   for r in mine), key=lambda x: -x["value"])
+    return sorted(({"name": r["entry_ref"], "value": r["value"], "share": r["value"] / total, "page": r["page"],
+                    "how": r.get("value_text")} for r in mine), key=lambda x: -x["value"])
+
+
+def year_basis(regs: list[dict]) -> tuple[str, str | None]:
+    """(basis, how reconciled) of a year's regions from the stored "basis <basis>; <how>" text. Rows confirmed before
+    the owner's basis decision (9 Dec 2026) carry none: revenue from operations, reconciled to filed revenue."""
+    text = next((r["how"] for r in regs if r.get("how")), None)
+    if not text:
+        return "revenue from operations", None
+    basis, _, how = text.removeprefix("basis ").partition("; ")
+    return basis, how or None
 
 
 def _fyl(d: date) -> str:
@@ -187,6 +197,14 @@ def geography_view(ctx: AnalystContext, lim: dict) -> dict:
         regs = region_year(rows, fy)
         prev_fy = fy.replace(year=fy.year - 1)
         prev = region_year(rows, prev_fy)
+        basis, how = year_basis(regs)
+        prev_basis, prev_how = year_basis(prev) if prev else (None, None)
+        if prev is not None and prev_basis.lower() != basis.lower():
+            out["parts"].append(f"Change in share against {_fyl(prev_fy)}: not computed (the two years' tables have "
+                                f"different bases: {basis}; {prev_basis}).")
+            out["gaps"].append(f"revenue by region: {_fyl(prev_fy)} on a different basis, no change in share")
+            prev = None
+            prev_basis = "different"
         before = {r["name"].lower(): r for r in prev} if prev else {}
         total = sum(r["value"] for r in regs)
         entries = []
@@ -204,7 +222,12 @@ def geography_view(ctx: AnalystContext, lim: dict) -> dict:
         page = regs[0]["page"]
         out["parts"].append(f"Revenue by region ({_fyl(fy)}, annual report segment note page {page}, consolidated; "
                             f"shares are of the regions' total {_cr(total)}), largest first: " + "; ".join(entries) + ".")
-        if prev is None:
+        for y, b_, h_ in ((fy, basis, how), (prev_fy, prev_basis, prev_how) if prev else (None, None, None)):
+            plain = b_ is not None and b_.lower() == "revenue from operations"
+            if y is not None and not (plain and h_ in (None, "reconciled to filed revenue from operations")):
+                out["parts"].append(f"Region table basis ({_fyl(y)}): {b_}{'' if plain else ', as the table heading says'}"
+                                    f"; {h_ or 'reconciled to filed revenue from operations'}.")
+        if prev is None and prev_basis != "different":
             out["parts"].append(f"Change in share against {_fyl(prev_fy)}: not computed ({_fyl(prev_fy)} region rows "
                                 "not all verified).")
             out["gaps"].append(f"revenue by region: {_fyl(prev_fy)} not verified, no change in share")

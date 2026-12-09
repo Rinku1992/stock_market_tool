@@ -31,7 +31,7 @@ REPORTS_DIR = Path(__file__).resolve().parents[2] / "reports"
 NA = "not available"
 BANNED = re.compile(r"\bbuy\b|\bsell\b|\btarget|\bfair value\b|\brecommend", re.I)
 FOOTER = "Facts and views from code. Not investment advice. Weights version {}."
-GROUPS = ["Business mix", "Clean numbers", "Cash", "Returns", "Price", "What the price assumes", "Value range",
+GROUPS = ["Business mix", "Clean numbers", "Cash", "Where the cash went", "Returns", "Price", "What the price assumes", "Value range",
           "Governance and forensic"]
 INTRO = {"Value range": WHATIF_HEAD}
 # sentences of the reverse valuation text copied under the value range block (text only, no maths)
@@ -128,6 +128,28 @@ def region_table(text: str) -> list[tuple[list[str], list[list[str]]]]:
         x = _REG.match(e)
         rows.append([x["name"], x["rev"], x["share"], x["chg"] or "-"] if x else [e, "-", "-", "-"])
     return [([f"Region ({m.group(1)})", "Revenue", "Share", "Change in share"], rows)]
+
+
+_FLOW = re.compile(r"(?P<name>.+?) (?P<amt>Rs -?[\d,]+ crore|not filed)(?: \((?P<shares>[^)]*)\))?$")
+
+
+def cash_table(text: str) -> list[tuple[list[str], list[list[str]]]]:
+    """The sources and uses read back out of the capital_allocation text, one table per window (display only)."""
+    out = []
+    for label in dict.fromkeys(re.findall(r"Sources, ((?:12 months|year) to \d{4}-\d{2}-\d{2}): ", text or "")):
+        rows = []
+        for side in ("Sources", "Uses"):
+            m = re.search(re.escape(f"{side}, {label}: ") + r"(.+?)\.(?= [A-Z]|$)", text)
+            for e in (m.group(1).split("; ") if m else []):
+                x = _FLOW.match(e)
+                if x is None:
+                    rows.append([side, e, "-", "-", "-"])
+                    continue
+                sh = {k: v for v, k in re.findall(r"(-?[\d.]+%) of (operating cash|owners' profit)", x["shares"] or "")}
+                rows.append([side, x["name"], x["amt"], sh.get("operating cash", "-"), sh.get("owners' profit", "-")])
+        out.append(([f"Where the cash went ({label})", "Line", "Amount", "Share of operating cash",
+                     "Share of owners' profit"], rows))
+    return out
 
 
 # ---------------------------------------------------------------- building the page from one run
@@ -233,6 +255,7 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
     for x in re.findall(r"(?:Total segment revenue|Not computed|Figures cover|Lender: no segment margin|Unallocated line|Year on year "
                         r"by segment)[^.]*(?:\.\d[^.]*)*\.", bm):
         bm_notes.append(x)
+    bm_notes += re.findall(r"Region table basis \(FY\d\d\): [^.]*\.", bm)
     for pat in (r"(Revenue by region: not found[^.]*(?:\.\d[^.]*)*\.)", r"(Change in share against FY\d\d: not computed[^.]*\.)",
                 r"(India [\d.]+% of revenue by region; outside India [\d.]+%\.)", r"(India share: not shown apart in the note\.)",
                 r"(Large customers[^“.]*(?:“[^”]*”|\.))"):
@@ -278,6 +301,22 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
             "inventory days")
         add("Cash", "Payable days (on revenue, not cost of goods)", "eq_payable_days", "days", "on 12-month revenue",
             "payable days")
+    # 2b. where the cash went (capital_allocation; cash flow statements that add up only)
+    ca = text.get("capital_allocation", "")
+    ca_win = _find(ca, r"Sources, ((?:12 months|year) to \d{4}-\d{2}-\d{2}):") or _find(
+        ca, r"Dividends and buybacks, ((?:12 months|year) to \d{4}-\d{2}-\d{2}):") or ""
+    W = "Where the cash went"
+    if not lender:
+        add(W, "Payout: (dividends + buybacks) / owners' profit", "ca_payout_to_profit", "pct", ca_win, "owners' profit,")
+        add(W, "Payout: (dividends + buybacks) / free cash flow", "ca_payout_to_fcf", "pct", ca_win, "cash flow,")
+        add(W, "Free cash flow after lease payments", "ca_fcf_after_leases", "cr", ca_win, "cash flow,")
+        add(W, "Net new borrowing / operating cash", "ca_net_borrowing_to_ocf", "spct", ca_win, "cash flow,")
+    add(W, "Share count, change over a year", "ca_share_count_change", "spct", ca_win, "share count change")
+    ca_notes = re.findall(r"(?:Statement check|Not itemised|Part not filed|Free cash flow, |Payout, |Net new borrowing, |Odd numbers|"
+                          r"Shares, |Interest paid inside|Net debt change|Before leases: net debt|Including leases[^:]*: "
+                          r"net debt|Lender: |Sources and uses, free cash flow|Dividends and buybacks, |Share count, |"
+                          r"Real estate: cash flows|Not done yet: return|(?:12 months|Year) to [\d-]+: not computed)"
+                          r"[^.]*(?:\.\d[^.]*)*\.", ca)
     # 3. returns
     if lender:
         add("Returns", "ROE", "val_roe", "pct", m12, "ROE")
@@ -399,6 +438,8 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
                                                          if x), ()))
 
     notes = {"Business mix": bm_notes} if bm_notes else {}
+    if ca_notes:
+        notes[W] = ca_notes
     rd_line = next((s for s in re.split(r"(?<=\.) (?=[A-Z])", cr) if "R&D" in s and "not material" in s), None)
     if rd_line:
         notes["Clean numbers"] = [rd_line]
@@ -414,7 +455,8 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
     vr = [x for x in re.split(r"(?<=\.) (?=[A-Z])", rvt) if x.startswith(VR_NOTES)]
     if vr:
         notes.setdefault("Value range", []).extend(dict.fromkeys(vr))
-    tables = {"Value range": whatif_tables(rvt), "Business mix": segment_table(bm) + region_table(bm)}
+    tables = {"Value range": whatif_tables(rvt), "Business mix": segment_table(bm) + region_table(bm),
+              W: cash_table(ca)}
 
     header = [("Symbol", state["symbol"]), ("Stock type", st), ("As of", str(as_of)),
               ("Latest price", f"Rs {px.group(1)} on {px.group(2)}" if px else missing("price")),

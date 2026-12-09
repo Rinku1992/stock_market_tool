@@ -6,7 +6,15 @@ an annual report.
   amounts are read in the order of the two year headings above the table). Code then adds the regions up per year and
   compares them with the table's printed total (found by code on the line after the last region) and with consolidated
   revenue from operations from the filed results (within 0.5%). Code also reads the table heading: a stated basis
-  other than plain revenue (for example "Revenue (including other income)") stops the confirmation.
+  other than plain revenue stops the confirmation, with two exceptions (owner's decisions, 9 Dec 2026):
+  1. basis "revenue including other income": confirmable when the heading says so and the rows add up, within 0.5%, to
+     filed revenue from operations plus filed other income for that year. The basis is stored (value_text) and printed;
+     shares are of the table's own total.
+  2. printed total only: when filed revenue for a year is not loaded, the year is confirmable when its rows add up
+     EXACTLY to the total printed in the same table and the total line reads as one amount per year column (read by
+     code from the page, so it is on the page word for word). Labelled "reconciled to the printed total only". A number
+     printed with a gap ("25 907") is read as one number and confirmable only when it makes the rows equal the printed
+     total exactly.
   Rows are stored with verified = false and a check note. A year whose rows all pass every check carries
   "proposed region row, every check passed: ..."; only those rows can be confirmed (report_facts geoconfirm).
 - major_customer: found by code, no LLM. The sentence in the consolidated segment note that mentions a customer, 10%
@@ -29,6 +37,12 @@ RECONCILE_TOLERANCE = 0.005  # 0.5% of filed revenue from operations
 PASS_PREFIX = "proposed region row, every check passed"
 MAJOR_PASS_PREFIX = "proposed by code"
 SEGMENT_NOTE_MAX_PAGES = 5
+# how a year's regions were reconciled; stored with the basis in value_text ("basis <basis>; <how>")
+REC_FILED = "reconciled to filed revenue from operations"
+REC_FILED_OI = "reconciled to filed revenue from operations plus other income"
+REC_PRINTED = "reconciled to the printed total only"
+PLAIN_BASIS = "revenue from operations"
+_INCL_OI = re.compile(r"(?<!\bnot\s)(?<!\bwithout\s)including\s+other\s+income", re.I)  # "not including": no
 NOT_FOUND = "not found"
 
 _SEG_HEAD = re.compile(r"^\s*(\d{1,2})\s*[).]?\s+segment\s+(information|reporting)\b", re.I | re.M)
@@ -185,7 +199,8 @@ def check_region(fact: dict, sent: dict[int, str], years: list[date]) -> tuple[d
     """One region row -> (clean fields with "label" and "entry_ref", failure reason or None). Checks: quote on the page
     word for word, unit stated, number in the quote (check_fact), the region label in the quote, and the year: the
     row's amounts read in the order of the year headings above the table, one per year, the value in its year's
-    column. A number with a gap inside it ("25 907") fails: printed as it is, not verified."""
+    column. A number with a gap inside it ("25 907") equal to the LLM's value is read as one number and marked "gap":
+    year_checks lets the year pass only when the rows then equal the printed total exactly."""
     label = str(fact.get("label") or "").strip()
     clean, why = check_fact({**fact, "item": GEO_ITEM}, sent, years, {GEO_ITEM: GEO_DEF})
     clean.update(label=label, entry_ref=region_key(label) or None)
@@ -196,9 +211,12 @@ def check_region(fact: dict, sent: dict[int, str], years: list[date]) -> tuple[d
         except InvalidOperation:
             printed = None
         gap = next((s for v, g, s in row_amounts(quote, label) if g and v == printed), None)
-        if gap and why.startswith("value"):
-            why = f"the number shows a gap in the PDF text ('{gap}'); not verified"
-        return clean, why
+        if not (gap and why.startswith("value")):
+            return clean, why
+        # every check before the number passed (quote, page, unit); the number is printed with a gap: read it as one
+        # number and go on to the label and year checks (owner's decision, 9 Dec 2026: confirmable only when it makes
+        # the rows equal the printed total exactly, checked in year_checks)
+        clean["value"] = float(printed * UNITS[clean["unit"]])
     if not clean["entry_ref"]:
         return clean, "no region label"
     if _squash(region_key(label)).lower() not in _squash(_FOOTMARK.sub(" ", clean["quote"])).lower():
@@ -214,11 +232,13 @@ def check_region(fact: dict, sent: dict[int, str], years: list[date]) -> tuple[d
     if len(amts) != 2:
         return clean, f"year check failed: the row has {len(amts)} amounts, expected one per year column (2)"
     v, gap, s = amts[cols.index(fy)]
-    if gap:
-        clean["value"] = None
-        return clean, f"the number shows a gap in the PDF text ('{s}'); not verified"
     if abs(clean["value"] - float(v * UNITS[clean["unit"]])) > 0.5:
+        if gap:
+            clean["value"] = None
+            return clean, f"the number shows a gap in the PDF text ('{s}'); not verified"
         return clean, f"year check failed: the {fy} column holds {s}, not {fact.get('value')}"
+    if gap:  # read as one number; the year passes only if it makes the rows equal the printed total exactly
+        clean["gap"] = s
     return clean, None
 
 
@@ -230,12 +250,17 @@ def _fy(d: date) -> str:
     return f"FY{d.year % 100:02d}"
 
 
-def year_checks(rows: list[dict], fy: date, total: dict | None, filed_crore: float | None, basis: str | None
-                ) -> tuple[list[str], str]:
-    """(problems for the year, summary). rows: the year's checked region rows, all passed."""
+def year_checks(rows: list[dict], fy: date, total: dict | None, filed_crore: float | None, basis: str | None,
+                other_income_crore: float | None = None) -> tuple[list[str], str, str | None]:
+    """(problems for the year, summary, value_text "basis <basis>; <how reconciled>" or None when not confirmable).
+    rows: the year's checked region rows, all passed. A row with "gap" holds a number printed with a gap, read as one."""
     problems, n = [], len(rows)
     s = sum(r["value"] for r in rows)
     summary = [f"{_fy(fy)}: {n} regions add up to {_cr(s)}"]
+    gaps = [r for r in rows if r.get("gap")]
+    if gaps:
+        summary.append("read as one number: " + ", ".join(f"{r['label']} '{r['gap']}'" for r in gaps))
+    t = None
     if total is None:
         summary.append("no printed total")
     elif total["values"] is None:
@@ -249,18 +274,46 @@ def year_checks(rows: list[dict], fy: date, total: dict | None, filed_crore: flo
             summary.append(f"printed total {_cr(t)} (difference {d / 1e7:+,.0f} crore)")
             if abs(d) > 0.5e7 * n:  # rounding: up to half a crore per printed row
                 problems.append(f"regions do not add up to the printed total {_cr(t)} (difference {d / 1e7:+,.0f} crore)")
+    exact = t is not None and abs(s - t) < 1  # the same to the rupee (the table prints whole crore)
+    if gaps and not exact:
+        problems.append("a number printed with a gap may be read as one number only when the rows then equal the "
+                        "printed total exactly" + ("" if t is not None else " (no printed total read)"))
+    incl_oi = bool(basis) and bool(_INCL_OI.search(basis))
+    if basis and not incl_oi:
+        problems.append(f"the table states a different basis: {basis!r}")
+    how = None
     if filed_crore is None:
-        problems.append(f"revenue from operations for {_fy(fy)} is not loaded from the filed results; not reconciled")
+        if exact:
+            how = REC_PRINTED
+            summary.append(f"filed revenue from operations for {_fy(fy)} not loaded: {REC_PRINTED}")
+        else:
+            problems.append(f"revenue from operations for {_fy(fy)} is not loaded from the filed results, and the "
+                            "regions do not equal a printed total exactly; not reconciled")
     else:
         f = filed_crore * 1e7
-        d = (s - f) / f
-        summary.append(f"filed revenue from operations {_cr(f)} (difference {d:+.2%})")
-        if abs(d) > RECONCILE_TOLERANCE:
-            problems.append(f"regions differ from filed revenue from operations {_cr(f)} by {(s - f) / 1e7:+,.0f} crore "
-                            f"({d:+.2%}), more than 0.5%")
-    if basis:
-        problems.append(f"the table states a different basis: {basis!r}")
-    return problems, "; ".join(summary)
+        what = "filed revenue from operations"
+        if incl_oi:
+            if other_income_crore is None:
+                problems.append(f"the table is {basis!r} and other income for {_fy(fy)} is not loaded from the filed "
+                                "results; not reconciled")
+                f = None
+            else:
+                f += other_income_crore * 1e7
+                what = (f"filed revenue from operations {_cr(filed_crore * 1e7)} + other income "
+                        f"{_cr(other_income_crore * 1e7)}")
+        if f is not None:
+            d = (s - f) / f
+            summary.append(f"{what} = {_cr(f)} (difference {d:+.2%})" if incl_oi else
+                           f"{what} {_cr(f)} (difference {d:+.2%})")
+            if abs(d) > RECONCILE_TOLERANCE:
+                problems.append(f"regions differ from {what}{' = ' + _cr(f) if incl_oi else ' ' + _cr(f)} by "
+                                f"{(s - f) / 1e7:+,.0f} crore ({d:+.2%}), more than 0.5%")
+            else:
+                how = REC_FILED_OI if incl_oi else REC_FILED
+    if problems:
+        how = None
+    text = f"basis {basis if incl_oi else PLAIN_BASIS}; {how}" if how else None
+    return problems, "; ".join(summary), text
 
 
 def geo_rows(ex, call: dict, years: list[date]) -> tuple[list[dict], list[dict], dict]:
@@ -273,6 +326,7 @@ def geo_rows(ex, call: dict, years: list[date]) -> tuple[list[dict], list[dict],
     except ValueError as e:
         raw, err = [], f"answer was not valid JSON ({e})"
     filed = (getattr(ex, "refs", None) or {}).get("filed_revenue_crore", {})
+    other_income = (getattr(ex, "refs", None) or {}).get("filed_other_income_crore", {})
     items = []
     for it in raw:
         clean, why = check_region(it, sent, years)
@@ -303,12 +357,14 @@ def geo_rows(ex, call: dict, years: list[date]) -> tuple[list[dict], list[dict],
         total = printed_total(sent[last["page"]], last["quote"], cols) if last else None
         basis = stated_basis(sent[first["page"]], first["quote"]) if first else None
         problems = [f"{i['label'] or '?'}: {i['why']}" for i in bad]
+        text = None
         if not bad:
-            more, summary = year_checks(ok_rows, fy, total, filed.get(str(fy)), basis)
+            more, summary, text = year_checks(ok_rows, fy, total, filed.get(str(fy)), basis, other_income.get(str(fy)))
             problems += more
         else:
             summary = ""
-        result[fy] = {"ok": not problems, "problems": problems, "summary": summary, "total": total, "basis": basis}
+        result[fy] = {"ok": not problems, "problems": problems, "summary": summary, "total": total, "basis": basis,
+                      "value_text": text}
         for i in mine:
             if not i["entry_ref"] or (i["fiscal_year_end"], i["entry_ref"]) in {(r["fiscal_year_end"], r["entry_ref"])
                                                                                for r in rows}:
@@ -316,6 +372,7 @@ def geo_rows(ex, call: dict, years: list[date]) -> tuple[list[dict], list[dict],
             note = (f"{PASS_PREFIX}: quote, number and year; {summary}" if not problems else
                     f"not confirmed: {'; '.join(problems)}" + (f" ({summary})" if summary else ""))
             rows.append({**base, "fiscal_year_end": fy, "entry_ref": i["entry_ref"], "value": i["value"],
+                         "value_text": text,
                          "unit": i["unit"] if i["value"] is not None else None, "page": i["page"],
                          "quote": i["quote"], "check_note": note})
     return rows, items, result
