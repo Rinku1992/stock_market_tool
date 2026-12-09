@@ -37,6 +37,8 @@ NOT_DONE = ("Not done yet: credit ratings and rating changes, repayment schedule
             "and hedging, pension deficits, guarantees for group companies beyond the contingent note (they need the "
             "annual report notes or other sources).")
 NET_CASH = "not applicable: net cash"
+RE_EBIT = (" (real estate: EBIT and EBITDA including other income, the lead view there; other income may include "
+           "interest from joint ventures and project partners, not verified)")
 STRESS = ((1, 0.20, 0.0), (2, 0.30, 0.02))  # case, fall in EBITDA and EBIT, rise in the rate on total borrowings
 
 
@@ -85,6 +87,32 @@ def debt_views(ctx: AnalystContext, b: Base, d: date, gaps: list) -> tuple[list[
     return views, cash, ""
 
 
+def views_on_two_dates(ctx: AnalystContext, b: Base, d: date, d0: date) -> tuple[list[tuple[str, float, float]], str]:
+    """[(view, debt on d, debt on d0)] with lead_capital's rule for two dates: lease figures for both dates from
+    _lease_figures(b, facts, [d, d0]) (the lease interest check on d's fiscal year), gold on loan for both dates
+    (exact date rule). Views that do not exist on both dates are left out."""
+    fin = b.fin
+    borrow = []
+    for x in (d, d0):
+        parts = [fin.get(x, "I", k) for k in ("borrowings_noncurrent", "borrowings_current")]
+        if None in parts:
+            return [], f"borrowings not filed on {x}"
+        borrow.append(sum(parts))
+    out = [("before leases", borrow[0], borrow[1])]
+    facts = adj.facts_asof(ctx.lake, ctx.instrument_id, ctx.as_of)
+    leases, _ = _lease_figures(b, facts, [d, d0])
+    if leases:
+        out.append(("including leases", borrow[0] + leases[0].value, borrow[1] + leases[1].value))
+        gold = adj.gold_on(adj.gold_series(facts), [d, d0])[0] if adj.has_gold_rows(facts) else None
+        if gold:
+            out.append(("including leases and gold on loan", out[1][1] + gold[0], out[1][2] + gold[1]))
+    return out, ""
+
+
+def _nd(v: float) -> str:
+    return f"net debt {_cr(v)}" if v > 0 else f"net cash {_cr(-v)}"
+
+
 def credit(ctx: AnalystContext) -> AnalystReport:
     b = _base(ctx)
     if b is None:
@@ -131,9 +159,9 @@ def credit(ctx: AnalystContext) -> AnalystReport:
         if nd > 0:
             s = f"{label}: net debt {_cr(nd)} = debt {_cr(debt)} - {CASH_LABEL} {_cr(cash)}, on {d}"
             if ebitda is None:
-                s += "; net debt / EBITDA not computed (EBITDA not available)"
+                s += "; net debt / EBITDA: not computed (EBITDA not available)"
             elif ebitda <= 0:
-                s += f"; net debt / EBITDA not meaningful (EBITDA is {_cr(ebitda)})"
+                s += f"; net debt / EBITDA: not computed (EBITDA is {_cr(ebitda)}, not positive)"
             else:
                 s += f"; net debt / EBITDA {_x(nd / ebitda)}"
             s += f"; net debt / equity {nd / eq:.2f}" if eq else "; net debt / equity not computed (equity not filed)"
@@ -173,13 +201,15 @@ def credit(ctx: AnalystContext) -> AnalystReport:
     if ebit is None or fc is None:
         miss = "EBIT" if ebit is None else f"finance costs (quarter(s) {', '.join(map(str, fc_missing))} not loaded)"
         parts.append(f"Interest cover: not computed ({miss} not available for the 12 months to {q}).")
+        parts.append(f"Fixed charge cover: not computed ({miss} not available).")
         gaps.append(f"credit: interest cover not computed ({miss})")
     elif fc <= 0:
         parts.append(f"Interest cover: not applicable: no finance costs in the 12 months to {q}.")
+        parts.append("Fixed charge cover: not computed (no finance costs; lease payments alone are not a cover base).")
     else:
-        s = (f"Interest cover, 12 months to {q}: EBIT {_cr(ebit)} / finance costs {_cr(fc)} = {_x(ebit / fc)}; "
+        s = (f"Interest cover, 12 months to {q}{RE_EBIT if realty else ''}: EBIT {_cr(ebit)} / finance costs {_cr(fc)} = {_x(ebit / fc)}; "
              f"EBITDA {_cr(ebitda)} / finance costs = {_x(ebitda / fc)}") if ebitda is not None else \
-            f"Interest cover, 12 months to {q}: EBIT {_cr(ebit)} / finance costs {_cr(fc)} = {_x(ebit / fc)}"
+            f"Interest cover, 12 months to {q}{RE_EBIT if realty else ''}: EBIT {_cr(ebit)} / finance costs {_cr(fc)} = {_x(ebit / fc)}"
         feats["cr_interest_cover"] = ebit / fc
         parts.append(s + ".")
         if clean is not None:
@@ -257,7 +287,9 @@ def credit(ctx: AnalystContext) -> AnalystReport:
                          "stock is the main asset funded by this debt.")
 
     # ---- stress
-    if head is None or fc is None or fc <= 0 or ebitda is None or cur is None or non is None:
+    if fc is not None and fc <= 0 and head is not None:
+        parts.append("Stress: not applicable: no finance costs.")
+    elif head is None or fc is None or ebitda is None or cur is None or non is None:
         parts.append("Stress: not computed (EBIT, EBITDA, finance costs or borrowings not available).")
     else:
         for case, fall, rate in STRESS:
@@ -285,18 +317,20 @@ def credit(ctx: AnalystContext) -> AnalystReport:
     # ---- change against a year ago
     d0 = fin.opening(d)
     if d0 is None or not views:
-        parts.append("Change against a year ago: not loaded (no balance sheet a year earlier).")
+        parts.append("Change against a year ago: " + ("not loaded (no balance sheet a year earlier)." if d0 is None
+                                                      else f"not computed ({why})."))
         gaps.append("credit: change against a year ago not loaded")
     else:
-        views0, cash0, why0 = debt_views(ctx, b, d0, [])
-        both = [(v, x) for v, x in views if v in dict(views0)]
-        if not both:
-            parts.append(f"Change against a year ago: not loaded ({why0 or 'no debt view on both dates'}).")
+        two, why0 = views_on_two_dates(ctx, b, d, d0)
+        cash0, _ = _cash(fin, d0)
+        if not two or cash0 is None:
+            parts.append(f"Change against a year ago: not computed ({why0 or f'cash not filed on {d0}'}).")
+            gaps.append(f"credit: change against a year ago not computed ({why0 or f'cash not filed on {d0}'})")
         else:
-            v, debt1 = both[-1]
-            nd0, nd1 = dict(views0)[v] - cash0, debt1 - cash
-            s = (f"Change against a year ago, {v}: net debt {_cr(nd0)} on {d0} and net debt {_cr(nd1)} on {d}, a change "
-                 f"of {'+' if nd1 >= nd0 else '-'}Rs {abs(nd1 - nd0) / CRORE:,.0f} crore")
+            v, debt1, debt0 = two[-1]
+            nd0, nd1 = debt0 - cash0, debt1 - cash
+            s = (f"Change against a year ago, {v}: {_nd(nd0)} on {d0} and {_nd(nd1)} on {d}, a change of "
+                 f"{'+' if nd1 >= nd0 else '-'}Rs {abs(nd1 - nd0) / CRORE:,.0f} crore in net debt")
             if nd0 > 0:
                 s += f" ({nd1 / nd0 - 1:+.0%})"
                 if above(nd1 / nd0 - 1, lim["net_debt_rise_max"]):

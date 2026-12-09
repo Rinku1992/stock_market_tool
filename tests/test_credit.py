@@ -93,9 +93,10 @@ def test_ratios_by_hand_in_each_debt_view(make):
             "loan).") in t
     assert feat(ctx, "cr_stress_cover_20") == pytest.approx(672 / 80)
     assert feat(ctx, "cr_stress_cover_30") == pytest.approx(588 / 92)
-    # a year ago: before leases only (FY24 lease check needs FY24 finance costs, not loaded); 200 -> 200
-    assert ("Change against a year ago, before leases: net debt Rs 200 crore on 2024-09-30 and net debt Rs 200 crore on "
-            "2025-09-30, a change of +Rs 0 crore (+0%).") in t
+    # a year ago, capital_returns' rule for two dates (lease check on FY25, the latest year): FY24 leases 80 + 220 = 300
+    # on Sep 24; gold only on Sep 25, so the view on both dates is "including leases": 500 + 300 - 300 = 500 -> 600, +20%
+    assert ("Change against a year ago, including leases: net debt Rs 500 crore on 2024-09-30 and net debt Rs 600 crore "
+            "on 2025-09-30, a change of +Rs 100 crore in net debt (+20%).") in t
     assert "Net debt / EBITDA and interest cover a year ago: not loaded (12 months to 2024-09-30 not loaded)." in t
     assert NOT_DONE in t and "Check:" not in t
     assert all(v.direction.value == "neutral" for v in r.views)
@@ -193,6 +194,8 @@ def test_lender_path(make):
 def test_real_estate_note(make):
     t = credit(make(segments="Real Estate")).finding
     assert "Real estate: profit and cash are lumpy" in t
+    assert "(real estate: EBIT and EBITDA including other income, the lead view there; other income may include " \
+           "interest from joint ventures and project partners, not verified)" in t
     # real estate keeps other income in EBIT (the lead view there): 840 + 40 = 880 / 80 = 11.0x
     assert "EBIT Rs 880 crore / finance costs Rs 80 crore = 11.0x" in t
 
@@ -238,3 +241,36 @@ def test_limits_file():
 def test_page_financial_health_rows():
     from smt.report import GROUPS
     assert GROUPS.index("Financial health") == GROUPS.index("Where the cash went") + 1
+
+
+def test_net_cash_a_year_ago_is_printed_as_net_cash(make):
+    t = credit(make(extra={"sep24": {"bs": [("CurrentInvestments", 1000)]}})).finding
+    assert ("Change against a year ago, before leases: net cash Rs 700 crore on 2024-09-30 and net debt Rs 200 crore on "
+            "2025-09-30, a change of +Rs 900 crore in net debt.") in t
+
+
+def test_no_finance_costs(make):
+    ctx = make(extra={k: {"facts": [("FinanceCosts", 0)]} for k in tca.DATES})
+    t = credit(ctx).finding
+    assert "Interest cover: not applicable: no finance costs in the 12 months to 2025-09-30." in t
+    assert "Fixed charge cover: not computed (no finance costs" in t and "Stress: not applicable: no finance costs." in t
+
+
+def test_page_rows_show_the_analysts_own_reason(make):
+    from smt.report import NA, build_page
+    ctx = make(extra=bs25(CurrentInvestments=1000))  # net cash
+    r = credit(ctx)
+    page = build_page({"verdict": _verdict(), "instrument_id": ISIN, "as_of": AS_OF, "symbol": "X", "reports": [r]},
+                      ctx.store, "test")
+    rows = {x.label: x.value for x in page.rows if x.group == "Financial health"}
+    assert rows["Net debt / EBITDA (lead debt view)"] == f"{NA} (not applicable: net cash)"
+    assert rows["Interest cover (EBIT / finance costs)"] == "10.5x"
+    assert rows["Current ratio"] == f"{NA} (not computed (current assets or current liabilities not filed))"
+    assert any(n.startswith("Stress case 2") for n in page.notes["Financial health"])
+
+
+def _verdict():
+    from smt.schema import Verdict
+    return Verdict.model_construct(horizons=[], stock_type="general", not_checked=[], weights_version=None,
+                                   refused_reason=None, data_grade=type("G", (), {"value": "A"})(), price_grade=None,
+                                   fundamentals_grade=None, grade_reasons=[])
