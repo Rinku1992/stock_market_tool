@@ -1,0 +1,13 @@
+{
+  "name": "credit_limits",
+  "version": "2026-12-09",
+  "label": "starting values, judgement not measured",
+  "limits": {
+    "interest_cover_min": 3.0,
+    "net_debt_ebitda_max": 3.0,
+    "cash_to_short_debt_min": 0.5,
+    "net_debt_rise_max": 0.50,
+    "stress_cover_min": 1.5
+  },
+  "note": "Limits for the credit analyst's 'Check:' lines. interest_cover_min: EBIT / finance costs strictly below it gives a Check (EBIT with items excluded by management removed when such rows exist; the line says which). net_debt_ebitda_max: net debt / EBITDA on the lead debt view strictly above it. cash_to_short_debt_min: cash, bank balances and current investments / current borrowings strictly below it. net_debt_rise_max: net debt up strictly more than it in a year (a move from net cash to net debt always gives a Check). stress_cover_min: interest cover in stress case 2 (EBITDA and EBIT down 30%, finance costs up 2 percentage points on total borrowings) strictly below it. Without a limit: operating cash negative over 12 months while net debt is positive. Judgement, not measured from outcomes; the owner may change them (new version, old kept in history/)."
+}

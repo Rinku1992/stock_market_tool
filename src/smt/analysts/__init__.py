@@ -6,6 +6,7 @@ Real analysts replace the dummies here, one at a time.
 from smt.analysts.base import Analyst
 from smt.analysts.business_model import business_model
 from smt.analysts.capital_allocation import capital_allocation
+from smt.analysts.credit import credit
 from smt.analysts.dummy import make_dummy
 from smt.analysts.earnings_quality import earnings_quality
 from smt.analysts.equity_research import financial_trend
@@ -17,7 +18,7 @@ from smt.analysts.valuation import capital_returns, earnings_power, relative_val
 from smt.schema import AnalystKind
 
 DESKS: dict[str, list[Analyst]] = {
-    "equity_research": [business_model, financial_trend, earnings_power, capital_allocation, earnings_quality,
+    "equity_research": [business_model, financial_trend, earnings_power, capital_allocation, credit, earnings_quality,
                         forensic_notes, capital_returns, relative_valuation,
                         reverse_valuation],
     "market_activity": [price_structure, momentum, liquidity, market_beta],

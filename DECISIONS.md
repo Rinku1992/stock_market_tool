@@ -1412,3 +1412,72 @@ Newest at the bottom. One entry per choice, with the reason.
      understated; not verified" and a gap is logged. Tested.
   3. RISK: the basis words "including other income" also matched "not including other income". Now a negation guard
      ("not" or "without" before it); such a table still blocks. Tested.
+
+## Credit analyst: financial health (9 Dec 2026)
+
+- **Look first (TCS and TITAN, balance sheet 30 Sep 2026, 12 months to 30 Sep 2026, consolidated).** Every input is
+  filed. TCS: borrowings 0 (current 0, non-current 0), lease liabilities 11,283 (FY26 annual report), no gold rows, cash,
+  bank balances and current investments 54,640, current assets 1,43,509, current liabilities 57,887, inventories 28,
+  equity 1,19,994; EBIT 69,629, EBITDA 74,916, finance costs 1,328, lease payments 1,960, operating cash 52,951. TITAN:
+  borrowings 24,191 + 74, lease liabilities 3,173, gold on loan 12,278 (verified, 30 Sep 2026), cash 2,643, current
+  assets 61,751, current liabilities 48,962, inventories 50,861, equity 18,263; EBIT 9,552 (9,016 with the customs duty
+  gain of 536 removed), EBITDA 10,524, finance costs 1,521, lease payments 997, operating cash -9,031. Not loaded: the
+  12 months to Sep 2025 (quarters Dec 2024 to Jun 2025), so no year-ago cover or net debt / EBITDA.
+- **Definitions reused, not written again.** Debt views and the lead view as financial_trend and capital_returns
+  (before leases; + lease liabilities after the lease interest check; + gold on loan, exact date rule; lead = the most
+  complete view the stock has). Cash = valuation._cash. EBIT = valuation._ebit (real estate keeps other income, its
+  lead view); EBITDA = EBIT + depreciation (relative_valuation's operating EBITDA); EBIT with items excluded by
+  management removed = one_offs.operating_removed, as capital_returns. 12-month cash flow = earnings_power's window,
+  used against the 12-month P&L only when both end on the same date. Texts that the consistency check reads use the
+  existing labels with the same values (borrowings, cash, bank balances and current investments, net debt per view);
+  "current borrowings Rs" was renamed "borrowings due within a year" because the check read it as "borrowings" (a real
+  clash in tests).
+- **Ratios.** Per debt view: net debt, net debt / EBITDA, net debt / total equity (as financial_trend's debt to equity).
+  Share of borrowings due within a year. Interest cover = EBIT / finance costs and EBITDA / finance costs; the same on
+  cleaned EBIT when management_excluded rows exist. Fixed charge cover = EBITDA / (finance costs + 12-month lease
+  payments). Cash / borrowings due within a year; current ratio; years to repay = lead net debt / 12-month operating
+  cash ("cannot repay from operating cash this year" when it is zero or negative). Net cash: "net cash Rs X crore" and
+  "not applicable: net cash" for ratios on net debt.
+- **Jeweller line** (any stock with verified gold_on_loan rows): (borrowings + gold on loan) / inventories, "gold stock
+  is the main asset funded by this debt". TITAN 0.72.
+- **Stress.** Case 1: EBITDA and EBIT down 20%, same finance costs. Case 2: down 30% and finance costs up 2 percentage
+  points on total borrowings (borrowings only; lease liabilities and gold on loan carry their own rates and are not
+  re-priced). Both on the EBIT the cover line uses (cleaned when it exists; EBITDA moved by the same items); net debt /
+  EBITDA on the lead view. TITAN: 4.7x and 3.1x cover; 4.6x and 5.3x net debt / EBITDA.
+- **Change against a year ago** with capital_returns' rule for two dates (lead_capital): lease figures for both dates
+  from one call, the lease interest check on the latest year's lease (FY26), gold on loan for both dates (exact date);
+  the most complete view on both dates is used. TITAN: including leases and gold on loan, 24,951 to 37,073 (+48.6%,
+  printed +49%, under the 50% limit). TCS: including leases, net cash 43,890 to 43,357. A side that is net cash is
+  printed "net cash". A move from net cash to net debt gives a Check.
+- **Contingent note** from forensic_notes' verified rows (same base: owners' equity at the fiscal year end).
+- **Why lenders are skipped:** a lender's borrowings are its raw material and its cash flows are lending; interest
+  cover, net debt / EBITDA and current ratio mean nothing there. It prints only "not applicable: debt is a lender's
+  raw material (bank playbook to come)". Real estate: all ratios, with a note that profit and cash are lumpy.
+- **Limits (credit_limits.json v2026-12-09, starting values, judgement not measured).** interest_cover_min 3.0 (on
+  cleaned EBIT when it exists, the line says which); net_debt_ebitda_max 3.0 (lead view); cash_to_short_debt_min 0.5;
+  net_debt_rise_max 0.50; stress_cover_min 1.5 (case 2). Without a limit: operating cash negative while net debt is
+  positive. Strictly beyond the limit gives a Check, after rounding to 9 places.
+- **Features (new):** cr_net_debt_ebitda (lead view, only with positive net debt and EBITDA), cr_interest_cover,
+  cr_interest_cover_clean, cr_fixed_charge_cover, cr_cash_to_short_debt, cr_current_ratio, cr_short_debt_share,
+  cr_stress_cover_20, cr_stress_cover_30. No existing feature changed.
+- **Page:** "Financial health" block after "Where the cash went"; a missing figure shows the analyst's own reason.
+- **Real run (as of 10 Dec 2026).** TCS: net cash 54,640 before leases and 43,357 including leases; interest cover
+  52.4x (EBITDA 56.4x), fixed charge cover 22.8x, current ratio 2.48, stress 41.9x and 36.7x; contingent liabilities
+  2.2% of net worth; no Check. TITAN: net debt 21,622 / 24,795 / 37,073 (before leases / with leases / with leases and
+  gold on loan), 2.1x / 2.4x / 3.5x EBITDA; 99.7% of borrowings due within a year; interest cover 6.3x (5.9x cleaned);
+  fixed charge cover 4.2x; cash / short debt 0.11; current ratio 1.26; net debt including leases and gold on loan up
+  48.6% in a year (before leases it is up 250%, 6,182 to 21,622, shown by capital_allocation). Checks: net debt 3.5x
+  EBITDA; cash 0.11 of short debt; operating cash negative while net debt positive. M&MFIN: not applicable. Re-checker and consistency: no FAIL on any of the three pages.
+- **Not done yet** (printed): credit ratings and rating changes, repayment schedule, loan conditions, foreign currency
+  debt and hedging, pension deficits, guarantees for group companies beyond the contingent note.
+- **Red team (9 Dec 2026): no BLOCK; five RISK items, all fixed before the merge:**
+  1. The year-ago view did not follow lead_capital (it re-ran the lease check on FY25 and fell back to before leases,
+     giving TITAN "+250%" and a Check; on lead_capital's rule it is +48.6%, no Check). Now lead_capital's two-date rule.
+  2. Net cash was printed as negative net debt in the year-ago line: now "net cash Rs X crore".
+  3. Page rows could show another line's reason (a reason sentence without "label: not computed", or no fixed charge
+     sentence when interest cover was not computed). Every missing figure now has a "<line>: not computed (...)" or
+     "not applicable" sentence; a page test builds the Financial health rows.
+  4. Real estate EBIT (with other income, its lead view) was printed under the plain "EBIT" label: now labelled, with
+     the existing other income note.
+  5. Wrong reasons: stress with no finance costs now "not applicable: no finance costs"; the year-ago line names the
+     missing input instead of "no balance sheet a year earlier".
