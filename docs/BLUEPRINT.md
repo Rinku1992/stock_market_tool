@@ -117,9 +117,26 @@ sentinel (C), depth controller (C)
 | 3a. Backtest engine | Monthly point-in-time replay, scored on return versus Nifty 50 | Runs on live prices | Built. Only meaningful once many stocks are loaded |
 | 3b. Scoring engine | Turns analyst views into a verdict, using weights that backtests support | First real verdict | Built 23 Nov 2026 (`smt.scoring`, weights file desks/weights/verdict.json, all desk weights 0, thresholds score 0.10 and confidence 0.30). Gives no call, with reasons, until desk views are scored on outcomes. Open: review veto, data grade, kill criteria |
 | 4. LLM desks | News, credibility, extraction, forensic reading, input guard | Every claim carries a quote | |
-| 5. Review + verdict | Review unit, three horizon committees | One full verdict page | Code part of the review built 24 Nov 2026 (`smt.review`): evidence auditor, number re-checker, consistency check, review veto in scoring; Checks section on the stock page. LLM reviewers and committees not built |
+| 5. Review + verdict | Review unit, three horizon committees | One full verdict page | Code part of the review built 24 Nov 2026 (`smt.review`): evidence auditor, number re-checker, consistency check, review veto in scoring; Checks section on the stock page. LLM reviewers and committees not built. The three LLM reviewers built 12 Dec 2026, testing (`smt.review_llm`: bear advocate, contradiction finder, pre-mortem on the page's own facts; text only, every point checked by code; `python -m smt.report SYMBOL --case-against`) |
 | 6. Zerodha | Holdings pull, portfolio desk, sentinel | Holdings show hold/add/trim/exit | Holdings pull built (phase 1b). Portfolio desk built 26 Nov 2026, facts only (no hold/add/trim/exit): position size, overlap and risk share, holding context, thesis store (code part); `python -m smt.report --portfolio`. Sentinel not built |
 | 7. App | Web UI | Type a name, get the report | First step built 23 Nov 2026: `python -m smt.report SYMBOL` writes one page per stock (reports/, Markdown and HTML, not in git) from one engine run. No web UI yet |
+
+## Weight learning (planned)
+
+Owner's direction of 10 and 11 Dec 2026. **Not built.**
+
+- Weights are learned from history, per sector, not set by hand.
+- Walk-forward tests across market periods (each model is fitted on the past and tested on the period after it, never
+  on data it was fitted on).
+- Every stock in a sector is used, including delisted ones (no survivorship).
+- Stages, each one only when the one before is understood:
+  1. single-signal tests (does one analyst's view, alone, beat the median stock?);
+  2. a linear model;
+  3. a tree model;
+  4. a neural network built as one block per agent plus a combining layer.
+- The page shows the call before and after the network, and whether it changed.
+- "Models disagree" is a valid result, printed as such.
+- Needs the history load first (many years of filings and prices for whole sectors).
 
 ## Defaults in use
 

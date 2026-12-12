@@ -87,6 +87,7 @@ class GuardedClient:
         self.dry_run_tokens = 0   # estimated tokens of calls skipped by dry run
         self.cache_hits = 0
         self.api_calls = 0
+        self.last_stop_reason: str | None = None
 
     def model_for(self, task: str) -> str:
         return self.model
@@ -97,8 +98,10 @@ class GuardedClient:
 
     def complete(self, *, task: str, prompt: str, system: str | None = None, max_tokens: int = 1024) -> str:
         model = self.model_for(task)
+        self.last_stop_reason = None  # set by _send: "max_tokens" when the reply was cut off at the limit
         cached = self._store.cached_llm_response(model=model, system=system, prompt=prompt)
         if cached is not None:
+            self.last_stop_reason = "cache"
             self.cache_hits += 1
             self._store.log_llm_call(task=task, model=model, system=system, prompt=prompt, response=cached,
                                      input_tokens=0, output_tokens=0, cache_hit=True, run_id=self.run_id)
@@ -148,6 +151,7 @@ class ClaudeClient(GuardedClient):
         if system:
             kwargs["system"] = system
         resp = self._client.messages.create(**kwargs)
+        self.last_stop_reason = getattr(resp, "stop_reason", None)
         text = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
         u = resp.usage
         used_in = (u.input_tokens or 0) + (getattr(u, "cache_creation_input_tokens", 0) or 0) + (
@@ -181,4 +185,5 @@ class FakeLLM(GuardedClient):
         self.sent += 1
         text = self._responses.get(self._task, self._default)
         out = self._output_tokens if self._output_tokens is not None else max(1, len(text) // 3)
+        self.last_stop_reason = "max_tokens" if out >= max_tokens else "end_turn"
         return text, estimate_tokens(prompt, system, max_tokens)[0], min(out, max_tokens)

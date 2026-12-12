@@ -97,6 +97,7 @@ class Page:
     data: list[tuple[str, str, str, str]] = field(default_factory=list)  # freshness table: dataset, detail, status, reason
     position: list[tuple[str, str]] = field(default_factory=list)  # portfolio desk findings, only when held
     tables: dict[str, list] = field(default_factory=dict)  # group -> [(header, rows)] read from analyst text
+    case_against: object = None  # smt.review_llm.CaseAgainst: the three LLM reviewers (text only), or None
 
 
 _SEG = re.compile(r"(?P<name>.+?) (?P<rev>Rs [\d,]+ crore)(?: \((?P<share>[\d.]+%)\))?, result (?P<res>Rs -?[\d,]+ crore|"
@@ -615,6 +616,8 @@ def to_markdown(p: Page) -> str:
     else:
         out.append("No freshness table (no data lake).")
     out += ["", f"## {next(n)}. Sources", ""] + [f"- {x}" for x in p.sources]
+    from smt.review_llm import TITLE, lines as ca_lines  # last, so the section numbers above stay as they were
+    out += ["", f"## {next(n)}. {TITLE}", ""] + ca_lines(p.case_against)
     out += ["", "---", "", p.footer, ""]
     return "\n".join(out)
 
@@ -688,6 +691,9 @@ def to_html(p: Page) -> str:
     else:
         out.append("<p class='muted'>No freshness table (no data lake).</p>")
     out += [f"<h2>{next(n)}. Sources</h2><ul>"] + [f"<li>{e(x)}</li>" for x in p.sources] + ["</ul>"]
+    from smt.review_llm import TITLE, lines as ca_lines
+    out.append(f"<h2>{next(n)}. {e(TITLE)}</h2>")
+    out += [f"<li>{e(x[2:])}</li>" if x.startswith("- ") else f"<p>{e(x)}</p>" for x in ca_lines(p.case_against)]
     out += [f"<hr><p class='muted'>{e(p.footer)}</p></body></html>"]
     return "\n".join(out)
 
@@ -852,7 +858,10 @@ def make_portfolio_report(as_of: date, lake_path: str = "data/lake", folder: Pat
 
 # ---------------------------------------------------------------- command
 
-def make_report(symbol: str, as_of: date, lake_path: str = "data/lake", folder: Path = REPORTS_DIR):
+NOT_ASKED = "not asked for on this run (python -m smt.report SYMBOL --case-against runs the three LLM reviewers)"
+
+
+def make_report(symbol: str, as_of: date, lake_path: str = "data/lake", folder: Path = REPORTS_DIR, llm=None):
     from smt.analysts import adjustments as adj
     from smt.calls import code_version
     from smt.data.lake import Lake
@@ -868,7 +877,10 @@ def make_report(symbol: str, as_of: date, lake_path: str = "data/lake", folder: 
     state = run(symbol, as_of, store, lake=lake, instrument_id=iid)
     facts = [r for r in adj.facts_asof(lake, iid, as_of).values() if adj.usable(r)]
     facts.sort(key=lambda r: (r["item"], r["fiscal_year_end"]))
-    return write(build_page(state, store, code_version(), facts), folder)
+    page = build_page(state, store, code_version(), facts)
+    from smt.review import case_against
+    page.case_against = case_against(page, state.get("review"), llm, NOT_ASKED)
+    return write(page, folder)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -876,13 +888,29 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("symbol", nargs="?")
     p.add_argument("--portfolio", action="store_true", help="one page for all holdings instead of one stock")
     p.add_argument("--as-of", type=date.fromisoformat, default=None, help="default: today (India time)")
+    p.add_argument("--case-against", action="store_true",
+                   help="also run the three LLM reviewers (bear advocate, contradiction finder, pre-mortem); "
+                        "SMT_LLM_DRY_RUN=1 prints the token estimate only")
     a = p.parse_args(argv)
     as_of = a.as_of or datetime.now(IST).date()
     if a.portfolio == bool(a.symbol):
         p.error("give a SYMBOL or --portfolio")
-    pm, ph, md = make_portfolio_report(as_of) if a.portfolio else make_report(a.symbol, as_of)
+    llm = None
+    if a.case_against:
+        import os
+
+        from dotenv import load_dotenv
+
+        from smt.llm import ClaudeClient
+        from smt.store import FeatureStore
+        load_dotenv(".env")
+        llm = ClaudeClient(FeatureStore(os.environ.get("SMT_DB_PATH", "data/smt.duckdb")))
+    pm, ph, md = make_portfolio_report(as_of) if a.portfolio else make_report(a.symbol, as_of, llm=llm)
     print(md)
     print(f"Wrote {pm} and {ph}")
+    if llm is not None:
+        print(f"LLM reviewers: tokens used this run {llm.run_tokens:,}; cache hits {llm.cache_hits}; dry run estimate "
+              f"{llm.dry_run_tokens:,}")
 
 
 if __name__ == "__main__":
