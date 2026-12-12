@@ -764,9 +764,16 @@ def write(p: Page, folder: Path = REPORTS_DIR) -> tuple[Path, Path, str]:
     folder.mkdir(parents=True, exist_ok=True)
     stem = f"{p.symbol}_{p.as_of}"
     pm, ph = folder / f"{stem}.md", folder / f"{stem}.html"
-    pm.write_text(md)
-    ph.write_text(ht)
+    _atomic(pm, md)
+    _atomic(ph, ht)
     return pm, ph, md
+
+
+def _atomic(path: Path, text: str) -> None:
+    """Write to a temporary file and rename it: a reader never sees a half-written page."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    tmp.replace(path)
 
 
 # ---------------------------------------------------------------- portfolio page
@@ -880,8 +887,8 @@ def write_portfolio(p: PortfolioPage, folder: Path = REPORTS_DIR) -> tuple[Path,
     check_words(ht)
     folder.mkdir(parents=True, exist_ok=True)
     pm, ph = folder / f"portfolio_{p.as_of}.md", folder / f"portfolio_{p.as_of}.html"
-    pm.write_text(md)
-    ph.write_text(ht)
+    _atomic(pm, md)
+    _atomic(ph, ht)
     return pm, ph, md
 
 

@@ -7,11 +7,11 @@ and written to reports/ as today; the app shows the written HTML file with one b
 line "Built <time IST>, as of <date>", links, and buttons. Nothing else on the page differs from the command line.
 
 Rules (DECISIONS.md, 12 Dec 2026):
-- No Kite call: holdings come from the lake only. No secret is read, except that the Confirm step of the case against
-  loads .env into the process for the API key, exactly as `python -m smt.report --case-against` does; it is never
-  shown.
-- A page for the same stock (or the portfolio) and as-of date written in the last 15 minutes is shown as it is, with
-  "Built at <time>" and a Rebuild button.
+- No Kite call: holdings come from the lake only. No secret is read, except that the case-against steps (estimate and
+  Confirm) load .env into the process, exactly as `python -m smt.report --case-against` does; it is never shown.
+- A default page (case against not run) this app built for the same stock (or the portfolio) and as-of date in the
+  last 15 minutes is shown again, with "Built at <time>" and a Rebuild button. Command-line pages and case-against
+  pages are never reused.
 - Case against: GET shows a confirm page with the token estimate from the guard's dry run (DryRunClient: no API
   client, nothing sent). Only a POST with the one-time code from that confirm page runs the reviewers, through
   llm.py and the budget guard. Codes are single use and expire after 10 minutes.
@@ -155,11 +155,19 @@ def create_app(lake_path: str | None = None, reports_dir: Path | None = None, db
                            + (f" Close matches: {', '.join(close)}." if close else ""), 404)
         return sym
 
-    def recent(path: Path) -> datetime | None:
-        if not path.exists():
-            return None
-        t = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
-        return t if datetime.now(timezone.utc) - t <= FRESH else None
+    built: dict[tuple, tuple[datetime, str]] = {}  # default pages this app built: (kind, symbol, date) -> (time, html)
+
+    def recent(key: tuple) -> tuple[datetime, str] | None:
+        """A default page (case against not run) built by this app, on its own lake, in the last 15 minutes. Pages
+        from the command line or another lake, and case-against pages, are never reused."""
+        got = built.get(key)
+        return got if got and datetime.now(timezone.utc) - got[0] <= FRESH else None
+
+    def build(key: tuple, fn) -> tuple[datetime, str]:
+        with lock:
+            _, ph, _ = _run(fn)
+            built[key] = (datetime.now(timezone.utc), Path(ph).read_text())  # read under the lock: never half written
+        return built[key]
 
     def bar(header: str, as_of: date, rebuild: str | None = None, extra: str = "") -> str:
         e = html.escape
@@ -171,8 +179,7 @@ def create_app(lake_path: str | None = None, reports_dir: Path | None = None, db
         parts += [extra, "</div>", BAR_END]
         return "".join(parts)
 
-    def show(path: Path, header: str, as_of: date, rebuild: str, extra: str = "") -> HTMLResponse:
-        text = path.read_text()
+    def show(text: str, header: str, as_of: date, rebuild: str, extra: str = "") -> HTMLResponse:
         return _page(text.replace("<body>", "<body>" + bar(header, as_of, rebuild, extra), 1))
 
     def ca_button(sym: str, as_of: date) -> str:
@@ -208,38 +215,34 @@ def create_app(lake_path: str | None = None, reports_dir: Path | None = None, db
     def stock(symbol: str, as_of: str | None = None, rebuild: str | None = None):
         d = parse_as_of(as_of)
         sym = symbol_ok(symbol)
-        path = reports_dir / f"{sym}_{d}.html"
-        here = f"/stock/{quote(sym, safe='')}"
-        t = None if rebuild else recent(path)
-        if t is not None:
-            return show(path, f"Built at {_fmt_time(t)}, as of {d}", d, here, ca_button(sym, d))
-        with lock:
-            _, ph, _ = _run(lambda: rp.make_report(sym, d, lake_path, reports_dir))
-        return show(ph, f"Built {_fmt_time(datetime.now(timezone.utc))}, as of {d}", d, here, ca_button(sym, d))
+        here, key = f"/stock/{quote(sym, safe='')}", ("stock", sym, d)
+        got = None if rebuild else recent(key)
+        if got is not None:
+            return show(got[1], f"Built at {_fmt_time(got[0])}, as of {d}", d, here, ca_button(sym, d))
+        t, text = build(key, lambda: rp.make_report(sym, d, lake_path, reports_dir))
+        return show(text, f"Built {_fmt_time(t)}, as of {d}", d, here, ca_button(sym, d))
 
     @app.get("/portfolio", response_class=HTMLResponse)
     def portfolio(as_of: str | None = None, rebuild: str | None = None):
         d = parse_as_of(as_of)
-        path = reports_dir / f"portfolio_{d}.html"
-        t = None if rebuild else recent(path)
-        if t is not None:
-            return show(path, f"Built at {_fmt_time(t)}, as of {d}", d, "/portfolio")
-        with lock:
-            _, ph, _ = _run(lambda: rp.make_portfolio_report(d, lake_path, reports_dir))
-        return show(ph, f"Built {_fmt_time(datetime.now(timezone.utc))}, as of {d}", d, "/portfolio")
+        key = ("portfolio", "", d)
+        got = None if rebuild else recent(key)
+        if got is not None:
+            return show(got[1], f"Built at {_fmt_time(got[0])}, as of {d}", d, "/portfolio")
+        t, text = build(key, lambda: rp.make_portfolio_report(d, lake_path, reports_dir))
+        return show(text, f"Built {_fmt_time(t)}, as of {d}", d, "/portfolio")
 
     @app.get("/stock/{symbol}/case-against", response_class=HTMLResponse)
     def case_against_confirm(symbol: str, as_of: str | None = None):
         """The confirm page: the guard's dry run only. Nothing is sent from here."""
         d = parse_as_of(as_of)
         sym = symbol_ok(symbol)
-        from smt.llm import DryRunClient
         from smt.store import FeatureStore
 
         e = html.escape
         with lock:
             store = FeatureStore(db_path)
-            dry = (dry_client_factory or DryRunClient)(store)
+            dry = (dry_client_factory or _dry_client)(store)
             page = _run(lambda: rp.build_report(sym, d, lake_path, llm=dry))
         ca = page.case_against
         back = f"/stock/{quote(sym, safe='')}?as_of={d}"
@@ -250,7 +253,7 @@ def create_app(lake_path: str | None = None, reports_dir: Path | None = None, db
         est = ca.estimate
         caps = (f"Caps: {dry.max_run_tokens:,} tokens a run, {dry.max_day_tokens:,} a day (India time); the guard "
                 "checks again before the call and refuses if a cap would be passed.")
-        if ca.status == "run":
+        if dry.cache_hits:
             body.append("<p>The answer for this exact page is already in the cache: 0 tokens.</p>")
         else:
             body.append(f"<p>Estimated tokens (guard dry run, no call made): <strong>{est:,}</strong> for one call "
@@ -279,22 +282,37 @@ def create_app(lake_path: str | None = None, reports_dir: Path | None = None, db
 
         with lock:
             llm = (client_factory or _claude_client)(FeatureStore(db_path))
+            built.pop(("stock", sym, d), None)  # the next plain visit builds the default page again
             _, ph, _ = _run(lambda: rp.make_report(sym, d, lake_path, reports_dir, llm=llm))
+            text = Path(ph).read_text()
         used = (f"Case against run: tokens used {getattr(llm, 'run_tokens', 0):,}; cache hits "
                 f"{getattr(llm, 'cache_hits', 0)}.")
-        return show(ph, f"Built {_fmt_time(datetime.now(timezone.utc))}, as of {d}", d,
+        return show(text, f"Built {_fmt_time(datetime.now(timezone.utc))}, as of {d}", d,
                      f"/stock/{quote(sym, safe='')}", f"<p>{html.escape(used)}</p>")
 
     return app
 
 
-def _claude_client(store):
-    """The real client, made only after Confirm. Loads .env for the API key the same way the command line does."""
+def _load_env() -> None:
+    """.env into the process, as `python -m smt.report --case-against` does: the API key, the model and the caps. Done
+    before the dry run too, so the estimate uses the same model, cache key and caps as the real call. Never shown."""
     from dotenv import load_dotenv
 
+    load_dotenv(".env")
+
+
+def _dry_client(store):
+    from smt.llm import DryRunClient
+
+    _load_env()
+    return DryRunClient(store)
+
+
+def _claude_client(store):
+    """The real client, made only after Confirm."""
     from smt.llm import ClaudeClient
 
-    load_dotenv(".env")
+    _load_env()
     return ClaudeClient(store)
 
 

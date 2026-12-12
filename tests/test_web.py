@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from test_portfolio import D, make_lake
 
 from smt import report as rp
-from smt.llm import FakeLLM
+from smt.llm import DryRunClient, FakeLLM
 from smt.web import __main__ as web_main
 from smt.web.app import BAR_END, BAR_START, check_host, create_app, today_ist
 
@@ -26,7 +26,8 @@ def env(tmp_path):
         return made[-1]
 
     app = create_app(lake_path=str(tmp_path / "lake"), reports_dir=tmp_path / "reports",
-                     db_path=str(tmp_path / "smt.duckdb"), client_factory=real_client)
+                     db_path=str(tmp_path / "smt.duckdb"), client_factory=real_client,
+                     dry_client_factory=lambda store: DryRunClient(store))  # tests never load .env
     return TestClient(app, base_url=BASE, raise_server_exceptions=False), tmp_path, made
 
 
@@ -60,15 +61,23 @@ def test_stock_page_equals_command_line_page_apart_from_the_header(env, tmp_path
     assert "Built at " not in r3.text and re.search(r"Built \d{4}", r3.text)
 
 
-def test_old_page_is_rebuilt(env):
+def test_old_or_outside_page_is_rebuilt(env, monkeypatch):
     c, root, _ = env
+    (root / "reports").mkdir()
+    (root / "reports" / f"BBB_{D}.html").write_text("<html><body>a command-line page</body></html>")
+    r = c.get("/stock/BBB", params={"as_of": str(D)})  # a page this app did not build is never reused
+    assert "Built at " not in r.text and "a command-line page" not in r.text
     c.get("/stock/AAA", params={"as_of": str(D)})
-    f = root / "reports" / f"AAA_{D}.html"
-    import os
-    import time
+    import smt.web.app as wa
 
-    old = time.time() - 16 * 60
-    os.utime(f, (old, old))
+    later = wa.datetime.now(wa.timezone.utc) + timedelta(minutes=16)
+
+    class Later(wa.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return later
+
+    monkeypatch.setattr(wa, "datetime", Later)
     assert "Built at " not in c.get("/stock/AAA", params={"as_of": str(D)}).text
 
 
@@ -144,6 +153,22 @@ def test_confirm_runs_once_through_the_guard(env):
     rp.check_words(r.text)
     again = c.post("/stock/AAA/case-against", data={"as_of": str(D), "code": code.group(1)})  # a code is used once
     assert again.status_code == 403 and len(made) == 1
+    # the case-against page is never reused: the next plain visit is a new default page
+    r = c.get("/stock/AAA", params={"as_of": str(D)})
+    assert "Built at " not in r.text and "not asked for on this run" in r.text and "Case against run" not in r.text
+
+
+def test_dry_run_cache_hit_records_nothing_and_says_cache(env, monkeypatch):
+    from smt.store import FeatureStore
+
+    c, root, made = env
+    store = FeatureStore(str(root / "smt.duckdb"))
+    monkeypatch.setattr(FeatureStore, "cached_llm_response", lambda self, **k: '{"a": 1}')
+    logged = []
+    monkeypatch.setattr(FeatureStore, "log_llm_call", lambda self, **k: logged.append(k))
+    r = c.get("/stock/AAA/case-against", params={"as_of": str(D)})
+    assert "already in the cache: 0 tokens" in r.text and logged == [] and made == []
+    del store
 
 
 def test_dry_run_client_never_sends(tmp_path):
@@ -170,7 +195,7 @@ def test_app_has_no_kite_and_reads_no_secret_file():
     src = "".join(p.read_text() for p in Path(__file__).resolve().parents[1].joinpath("src/smt/web").glob("*.py"))
     imports = [ln for ln in src.splitlines() if re.match(r"\s*(from|import) ", ln)]
     assert imports and not [ln for ln in imports if "kite" in ln.lower()] and ".kite_token" not in src
-    assert src.count('load_dotenv(".env")') == 1  # only in the Confirm step, as the command line does
+    assert src.count('load_dotenv(".env")') == 1  # one helper, used only by the case-against steps
 
 
 def test_fact_order_is_total():

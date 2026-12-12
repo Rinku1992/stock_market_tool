@@ -114,6 +114,8 @@ class GuardedClient:
         if cached is not None:
             self.last_stop_reason = "cache"
             self.cache_hits += 1
+            if self.dry_run:  # a dry run records nothing
+                return cached
             self._store.log_llm_call(task=task, model=model, system=system, prompt=prompt, response=cached,
                                      input_tokens=0, output_tokens=0, cache_hit=True, run_id=self.run_id,
                                      settings=settings)
