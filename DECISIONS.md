@@ -1774,3 +1774,41 @@ Newest at the bottom. One entry per choice, with the reason.
      such fact. Now any fact of a mapped element with another date refuses the file. Test.
   7. RISK, fixed: only the command line checked the verified flag. The adapter itself now refuses an unverified map
      (tests pass allow_unverified=True explicitly). Test.
+
+
+## Web app part 1 (12 Dec 2026)
+
+- **What.** `python -m smt.web` (FastAPI and uvicorn, new dependencies with python-multipart for the Confirm form).
+  Pages are built on the server, no JS framework. "/" has a symbol or name box (matches against stored symbols: your
+  holdings and the stored Nifty 100 list; company names are used when the instruments dataset holds them, which it does
+  not yet, so matching is on the symbol only; close matches by difflib), the as-of date (default today, India time) and
+  a link to the portfolio page. "/stock/{symbol}?as_of=" calls make_report, "/portfolio?as_of=" calls
+  make_portfolio_report: the same functions as the command line, still writing to reports/.
+- **Same page.** The app shows the written HTML file with one bar inserted after <body> (between `<!-- app bar -->`
+  markers): "Built <time IST>, as of <date>", links, buttons. Nothing else differs; a test compares it with to_html of
+  the same build, and the real run found 0 differing lines for TCS, TITAN, M&MFIN and the portfolio. The full page is
+  checked with check_words before it is served.
+- **15 minutes.** If reports/<SYMBOL>_<date>.html (or portfolio_<date>.html) was written in the last 15 minutes (file
+  time, so a command-line build counts too), it is shown with "Built at <time>" and a Rebuild button (rebuild=1).
+- **Case against.** The stock page's button opens a confirm page (GET): the engine runs once with DryRunClient (new in
+  llm.py: the guard's dry run with ClaudeClient's model choice, so the same cache key, and no API client: it cannot
+  send and needs no key). It shows the estimate, or "0 tokens" when the answer is in the cache, or why the reviewers
+  cannot run (review veto). Only a POST carrying the one-time code from that page runs it, through ClaudeClient and the
+  budget guard (which checks the caps again). A code is used once, is tied to the stock and date, and lasts 10 minutes:
+  a page from another site cannot make the app spend tokens. The default stock page says "not asked for on this run".
+- **Secrets.** The app reads no secret except at Confirm, where it loads .env for the API key exactly as `python -m
+  smt.report --case-against` does; the key is never shown. No Kite call: no Kite import in smt.web (tested); holdings
+  come from the lake.
+- **This computer only.** The host must be 127.0.0.1 (anything else stops with a clear error, before starting), and
+  requests whose Host header is not 127.0.0.1 or localhost are refused (DNS rebinding). Port 8000 by default; a busy
+  port gives a clear message. On the owner's machine port 8000 was held by another program on 12 Dec 2026, so the run
+  used --port 8001.
+- **Errors.** Unknown symbol (with close matches), no data, a bad or future as-of date, and engine errors are plain text
+  with the reason, never a stack trace. Builds run one at a time (one lake, one store).
+- **build_report.** make_report is now build_report (engine run and page, nothing written) plus write; the dry run uses
+  build_report so it never overwrites the page in reports/.
+- **Found and fixed: the page was not the same from run to run.** The Sources list read report_facts through
+  facts_asof, which keys rows by (item, year) and so kept one random row where a year has several (regions, one-off
+  items): TCS gave 4 different pages in 4 command-line runs. The page now lists every usable row from current_facts in
+  a full fixed order (source_facts, fact_order): 1 page in 4 runs for TCS, TITAN and M&MFIN. Analysts use facts_asof only
+  for one-row items, so no number changed. The AI reviewers' input does not include the Sources list (no cache miss).
