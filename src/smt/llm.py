@@ -23,6 +23,7 @@ Model per task: SMT_CLAUDE_MODEL_<TASK> (task upper-cased, other characters as "
 default SMT_CLAUDE_MODEL for that task only.
 """
 
+import json
 import math
 import os
 import re
@@ -108,12 +109,14 @@ class GuardedClient:
                  thinking: dict | None = None) -> str:
         model = self.model_for(task)
         self.last_stop_reason = None  # set by _send: "max_tokens" when the reply was cut off at the limit
-        cached = self._store.cached_llm_response(model=model, system=system, prompt=prompt)
+        settings = json.dumps(thinking, sort_keys=True) if thinking is not None else None  # part of the cache key
+        cached = self._store.cached_llm_response(model=model, system=system, prompt=prompt, settings=settings)
         if cached is not None:
             self.last_stop_reason = "cache"
             self.cache_hits += 1
             self._store.log_llm_call(task=task, model=model, system=system, prompt=prompt, response=cached,
-                                     input_tokens=0, output_tokens=0, cache_hit=True, run_id=self.run_id)
+                                     input_tokens=0, output_tokens=0, cache_hit=True, run_id=self.run_id,
+                                     settings=settings)
             return cached
         est_in, est_out = estimate_tokens(prompt, system, max_tokens)
         est = est_in + est_out
@@ -143,7 +146,7 @@ class GuardedClient:
         cut = self.last_stop_reason == "max_tokens"
         self._store.log_llm_call(task=task, model=model, system=system, prompt=prompt, response=text,
                                  input_tokens=used_in, output_tokens=used_out, cache_hit=False, run_id=self.run_id,
-                                 truncated=cut)
+                                 truncated=cut, settings=settings)
         print(f"[llm] task={task} input estimated {est_in:,} vs actual {used_in:,} "
               f"({(used_in / est_in - 1) if est_in else 0:+.0%}); output allowance {est_out:,}, used {used_out:,}; "
               f"stop {self.last_stop_reason}" + ("; CUT OFF: not cached" if cut else ""))

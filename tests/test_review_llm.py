@@ -52,13 +52,14 @@ def test_each_drop_rule_and_a_clean_point(page):
     clean = {"text": f"The P/E of {pe['value']} leaves little room if profit stalls; a lower P/E would weaken this.",
              "fact_ids": [pe["id"]]}
     assert check_point(clean, BEAR, facts, labels, BANNED) is None
-    assert check_point({**clean, "fact_ids": ["F999"]}, BEAR, facts, labels, BANNED) == "unknown fact id F999"
+    assert check_point({**clean, "fact_ids": ["F999"]}, BEAR, facts, labels, BANNED) == \
+        "cites a fact id that is not on this page"
     assert check_point({**clean, "text": f"P/E {num} and growth of 17% a year"}, BEAR, facts, labels, BANNED) == \
-        "number 17 is not printed in a cited fact"
+        "number 17% is not printed in a cited fact with that sign and unit"
     assert check_point({**clean, "text": "Investors should sell before profit stalls."}, BEAR, facts, labels,
-                       BANNED) == "banned or call word 'sell'"
+                       BANNED) == "banned or call word"
     assert check_point({**clean, "text": "Better to avoid this stock."}, BEAR, facts, labels, BANNED) == \
-        "banned or call word 'avoid'"
+        "banned or call word"
     nc = next(f for f in facts.values() if f["kind"] == "figure" and f["value"].startswith("not available"))
     stated = {"text": f"{nc['label']} is high, which is a risk.", "fact_ids": [nc["id"]]}
     assert check_point(stated, BEAR, facts, labels, BANNED).startswith(f"states as fact what {nc['id']} marks")
@@ -70,7 +71,7 @@ def test_each_drop_rule_and_a_clean_point(page):
     assert check_point(clean, CONTRA, facts, labels, BANNED) == "a contradiction must cite both facts of the pair"
     assert check_point(clean, PRE, facts, labels, BANNED) == "no watch item"
     assert check_point({**clean, "watch": "Moon phase"}, PRE, facts, labels, BANNED) == \
-        "watch item 'Moon phase' is not a fact label on this page"
+        "watch item is not a fact label on this page"
     assert check_point({**clean, "watch": "P/E"}, PRE, facts, labels, BANNED) is None
 
 
@@ -88,14 +89,14 @@ def test_run_keeps_clean_points_drops_the_rest_and_counts_them(page, capsys):
     assert llm.sent == 1  # one call per stock for the three reviewers
     parts = {p.key: p for p in ca.parts}
     assert (parts["bear"].written, len(parts["bear"].kept), len(parts["bear"].dropped)) == (3, 2, 1)
-    assert parts["bear"].dropped[0][1] == "number 25 is not printed in a cited fact"
+    assert parts["bear"].dropped[0][1] == "number 25% is not printed in a cited fact with that sign and unit"
     assert len(parts["contradiction"].kept) == 1
     assert len(parts["premortem"].kept) == 5 and parts["premortem"].dropped == [(good["text"], "over the limit of 5 points")]
     out = capsys.readouterr().out
-    assert "Bear advocate: 3 written, 2 kept, 1 dropped" in out and "dropped (number 25 is not printed" in out
+    assert "Bear advocate: 3 written, 2 kept, 1 dropped" in out and "dropped (number 25% is not printed" in out
     md = to_markdown(page.__class__(**{**page.__dict__, "case_against": ca}))
     assert re.search(r"## \d+\. " + re.escape(TITLE), md)
-    assert "Bear advocate: 3 written, 2 kept, 1 dropped." in md and "- dropped: number 25 is not printed" in md
+    assert "Bear advocate: 3 written, 2 kept, 1 dropped." in md and "- dropped: number 25% is not printed" in md
     assert "Growth must reach" not in md  # a dropped point's text is not printed on the page
     assert "[facts: P/E]" in md and "Watch: P/E." in md
 
@@ -208,3 +209,88 @@ def test_thinking_off_is_sent_for_claude_sonnet_5_5(page):
     other = FakeLLM(FeatureStore(), default=combined())
     run_case_against(page, other)
     assert other.last_thinking is None  # another model: nothing sent it may reject
+
+
+# ---------------------------------------------------------------- red team (12 Dec 2026)
+
+def _ctx(page):
+    facts = {f["id"]: f for f in page_facts(page)}
+    return facts, {f["label"].lower() for f in facts.values() if f["kind"] == "figure"}
+
+
+def test_a_dropped_point_with_a_banned_word_never_stops_the_page_being_written(page, tmp_path):
+    from smt.report import write
+    pe = fact(page, "P/E")
+    bad = [{"text": "Investors should buy less of this.", "fact_ids": [pe["id"]]},
+           {"text": "A buy-side target view.", "fact_ids": ["F9999 buy"]},
+           {"text": f"The P/E is {pe['value']}.", "fact_ids": [pe["id"]], "watch": "Buy-side target"}]
+    ca = run_case_against(page, FakeLLM(FeatureStore(), default=combined(bad[:2], [], bad[2:])))
+    _, _, md = write(page.__class__(**{**page.__dict__, "case_against": ca}), tmp_path)  # check_words does not raise
+    assert "- dropped: banned or call word" in md and "- dropped: cites a fact id that is not on this page" in md
+    assert "- dropped: watch item is not a fact label on this page" in md and "buy" not in md.split(TITLE)[1].lower()
+
+
+def test_the_number_check_matches_sign_and_unit_and_number_words(page):
+    facts, labels = _ctx(page)
+    pe = fact(page, "P/E")  # e.g. "5.0x"
+    n = re.search(r"[\d.]+", pe["value"]).group(0)
+    ok = {"text": f"The P/E of {n}x is the starting point.", "fact_ids": [pe["id"]]}
+    assert check_point(ok, BEAR, facts, labels, BANNED) is None
+    assert check_point({**ok, "text": f"The P/E rose {n}%."}, BEAR, facts, labels, BANNED).startswith(f"number {n}%")
+    assert check_point({**ok, "text": f"The P/E fell to -{n}x."}, BEAR, facts, labels, BANNED).startswith(
+        f"number -{n}x")
+    for words in ("The P/E could halve.", "Profit would need to double.", "Two segments carry the P/E."):
+        assert check_point({**ok, "text": words}, BEAR, facts, labels, BANNED) == \
+            "a number written as a word is not printed in a cited fact"
+    neg = {"id": "Z1", "kind": "figure", "label": "Free cash flow", "value": "Rs -10,082 crore", "basis": ""}
+    f2 = {**facts, "Z1": neg}
+    p = {"fact_ids": ["Z1"]}
+    assert check_point({**p, "text": "Free cash flow is Rs -10,082 crore."}, BEAR, f2, labels, BANNED) is None
+    assert check_point({**p, "text": "Free cash flow is +10,082 crore."}, BEAR, f2, labels, BANNED).startswith(
+        "number +10082 crore")
+    assert check_point({**p, "text": "Free cash flow is 10,082 lakh."}, BEAR, f2, labels, BANNED).startswith(
+        "number 10082 lakh")
+
+
+def test_the_not_computed_rule_is_checked_clause_by_clause(page):
+    facts, labels = _ctx(page)
+    roce = {"id": "Z2", "kind": "figure", "label": "ROCE", "value": "not available (not computed)", "basis": ""}
+    f2 = {**facts, "Z2": roce}
+    p = {"fact_ids": ["Z2"]}
+    assert check_point({**p, "text": "ROCE is not computed here, but ROCE is weak and falling."}, BEAR, f2, labels,
+                       BANNED) == "states as fact what Z2 marks 'not available'"
+    assert check_point({**p, "text": "ROCE is not computed here, so returns cannot be judged."}, BEAR, f2, labels,
+                       BANNED) is None
+    done = {"id": "Z3", "kind": "not computed or not done", "label": "Credit note",
+            "value": "Not done yet: credit ratings and rating changes.", "basis": ""}
+    f3 = {**facts, "Z3": done}
+    assert check_point({"fact_ids": ["Z3"], "text": "Credit ratings are weak."}, BEAR, f3, labels, BANNED) == \
+        "states as fact what Z3 marks 'not done yet'"
+
+
+def test_the_cache_key_includes_the_thinking_setting():
+    store = FeatureStore()
+    a = FakeLLM(store, default="with thinking off")
+    a.complete(task="t", prompt="same", thinking={"type": "between_tools"})
+    b = FakeLLM(store, default="no setting")
+    assert b.complete(task="t", prompt="same") == "no setting" and b.sent == 1  # not served the other setting's reply
+    c = FakeLLM(store, default="x")
+    assert c.complete(task="t", prompt="same", thinking={"type": "between_tools"}) == "with thinking off" and c.sent == 0
+
+
+def test_clauses_do_not_split_on_decimals_and_note_topics_need_every_word(page):
+    facts, labels = _ctx(page)
+    note = {"id": "Z4", "kind": "not computed or not done", "label": "Business mix note",
+            "value": "Year on year by segment: not loaded (needs 8 quarters).", "basis": ""}
+    seg = {"id": "Z5", "kind": "figure", "label": "Largest segment, share of segment revenue", "value": "90.1%",
+           "basis": ""}
+    f2 = {**facts, "Z4": note, "Z5": seg}
+    text = ("Jewellery is 90.1% of segment revenue. Weakens it: year on year by segment is not loaded.")
+    assert check_point({"text": text, "fact_ids": ["Z4", "Z5"]}, BEAR, f2, labels, BANNED) is None
+    assert check_point({"text": "Year on year by segment is falling.", "fact_ids": ["Z4"]}, BEAR, f2, labels,
+                       BANNED) == "states as fact what Z4 marks 'not loaded'"
+    # a number word printed in a cited fact's own label is allowed ("Top two segments")
+    top2 = {"id": "Z6", "kind": "figure", "label": "Top two segments, share of segment revenue", "value": "54.4%",
+            "basis": ""}
+    assert check_point({"text": "The top two segments are 54.4% of revenue.", "fact_ids": ["Z6"]}, BEAR,
+                       {**facts, "Z6": top2}, labels, BANNED) is None

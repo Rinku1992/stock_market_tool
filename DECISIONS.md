@@ -1530,3 +1530,25 @@ Newest at the bottom. One entry per choice, with the reason.
   (finance costs are mostly lease interest). Open item: look at how cost of debt is shown when borrowings are nil.
 - **Docs.** BLUEPRINT: "Weight learning (planned)", the owner's direction of 10 and 11 Dec 2026, not built. agent_tree:
   TITAN's credit text said "four Checks" (it is three); the three reviewers shown as testing.
+- **Red team (12 Dec 2026): one BLOCK and five RISK items.**
+  1. BLOCK, fixed: four report pages were committed by mistake under a folder literally named `$S` (a shell variable
+     that did not expand in a dry-run script). Removed from git and from disk; `.gitignore` now ignores `reports/` at
+     any depth.
+  2. RISK, fixed: a dropped point's reason repeated the LLM's words (the banned word, an unknown id, a watch item), so
+     the page's own banned-word check could stop the page being written. Reasons on the page are now fixed text (plus
+     our ids and numbers); the command line still prints the dropped text. Test writes such a page.
+  3. RISK, fixed: the number check ignored sign and unit, and number words. Each number is now matched with its unit
+     (%, x, points, crore, lakh, days) and, when a sign is written, its sign; number words (half, twice, double, two to
+     ten, a third, ...) are dropped unless printed in a cited fact (e.g. "Top two segments"). Tests.
+  4. RISK, fixed: the not-computed rule passed if the mark appeared anywhere. Now each clause (split at full stops,
+     semicolons, but / yet / while / however / although; not inside decimals) that names a marked fact must carry the
+     mark; a figure is named by its label, a note by every word of its topic; "not done yet" added; basis checked too.
+  5. RISK, fixed: the cache key left out the thinking setting. llm_calls has a `settings` column (the thinking setting
+     as JSON; empty for calls made without one, so older cache entries still match their calls); the cache matches on
+     it. The two replies of 12 Dec (made with thinking off) were tagged with it.
+  6. RISK, open for the owner: comparisons in words ("close to", "most of", "above") are not checked by code; the red
+     team checked every one in the kept points by hand and all are true. Banning comparison words would drop most
+     useful points; left as is, the block's title says it is an AI-written argument, not a finding.
+- **Pages rebuilt from the cache with the stricter checks (0 tokens).** Kept / written: TCS bear 3/6, contradictions
+  2/3, pre-mortem 3/5 (8 of 16); TITAN bear 6/6, contradictions 3/5, pre-mortem 4/5 (13 of 16). New drops are number
+  words ("six segments", "halve the value", "more than half").

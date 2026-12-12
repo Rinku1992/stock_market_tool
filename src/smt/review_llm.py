@@ -26,8 +26,16 @@ from smt.llm import LLMBudgetExceeded
 MAX_WORDS = 60
 CALL = re.compile(r"\b(consider|avoid|no[ _]call|buy|sell|hold|accumulate|overweight|underweight|outperform|"
                   r"underperform|upgrade|downgrade)\b", re.I)
-MARK = re.compile(r"not computed|not available|not applicable|not loaded|not found|not verified", re.I)
+MARK = re.compile(r"not computed|not available|not applicable|not loaded|not found|not verified|not done yet", re.I)
 NUM = re.compile(r"\d{4}-\d{2}-\d{2}|\d[\d,]*(?:\.\d+)?")
+# a number with its sign and unit, as printed ("Rs -10,082 crore", "-12.3%", "+3.9 points", "16.9x", "85 days")
+NUMU = re.compile(r"(?P<s1>[-−+])?\s?(?:Rs\.?\s?)?(?P<s2>[-−+])?(?P<n>\d{4}-\d{2}-\d{2}|\d[\d,]*(?:\.\d+)?)"
+                  r"\s?(?P<u>%|x\b|points?\b|crore\b|lakh\b|days?\b)?", re.I)
+# numbers written as words are numbers too (owner's rule: no number that is not printed in a cited fact)
+NUMWORD = re.compile(r"\b(half|halve[sd]?|halving|twice|double[sd]?|doubling|triple[sd]?|tripling|thrice|"
+                     r"(?:one|two)[- ]thirds?|a third|two|three|four|five|six|seven|eight|nine|ten|dozen)\b", re.I)
+CLAUSE = re.compile(r"\.(?=\s|$)|;|\b(?:but|yet|while|whereas|however|although)\b", re.I)  # not "90.1"
+STOP = {"with", "from", "that", "this", "share", "items", "over", "year", "months", "before", "after", "into"}
 NOTE_KEEP = re.compile(r"not computed|not applicable|not loaded|not verified|not found|cannot|Not done yet", re.I)
 TITLE = "The case against (AI-written argument, not a finding)"
 TASK = "review_case_against"  # one call per stock (owner's decision, 12 Dec 2026)
@@ -153,6 +161,61 @@ def _nums(s: str) -> list[str]:
     return [m.replace(",", "") for m in NUM.findall(s or "")]
 
 
+def _tokens(s: str) -> list[tuple[str, str, str]]:
+    """(number, sign, unit) for every number in s; sign "-" or "+" or "", unit normalised ("%", "x", "points", ...)."""
+    out = []
+    for m in NUMU.finditer(s or ""):
+        sign = (m.group("s1") or m.group("s2") or "").replace("−", "-")
+        unit = (m.group("u") or "").lower()
+        unit = {"point": "points", "day": "days"}.get(unit, unit)
+        out.append((m.group("n").replace(",", ""), sign, unit))
+    return out
+
+
+def _number_problem(text: str, cited: list[dict]) -> str | None:
+    """A number in the text that no cited fact prints with the same unit (and the same sign, when one is written)."""
+    printed = [t for f in cited for k in ("label", "value", "basis") for t in _tokens(f.get(k, ""))]
+    for n, sign, unit in _tokens(text):
+        ok = [t for t in printed if t[0] == n and (not unit or t[2] == unit)]
+        if sign == "-" or sign == "+":
+            ok = [t for t in ok if t[1] == sign or (sign == "+" and t[1] == "")]
+        if not ok:
+            return f"number {sign}{n}{(' ' + unit) if unit and unit not in ('%', 'x') else unit} is not printed in a " \
+                   "cited fact with that sign and unit"
+    printed_words = " ".join(f.get(k, "") for f in cited for k in ("label", "value", "basis")).lower()
+    for w in NUMWORD.finditer(text):
+        if not re.search(r"\b" + re.escape(w.group(0).lower()) + r"\b", printed_words):
+            return "a number written as a word is not printed in a cited fact"
+    return None
+
+
+def _mentions(clause: str, f: dict) -> bool:
+    """Does the clause name this fact? A figure by its label; a note or Check line (generic labels such as "Business
+    mix note") by its own topic, the words before the first colon of its text, marks left out."""
+    low = clause.lower()
+    if f["id"].lower() in low:
+        return True
+    if f["kind"] == "figure":
+        words = [w for w in re.findall(r"[a-z&/]{4,}", f["label"].lower()) if w not in STOP]
+        return bool(words) and sum(w in low for w in words) * 2 >= len(words)
+    words = set(re.findall(r"[a-z&/]{4,}", MARK.sub(" ", f.get("value", "").split(":", 1)[0]).lower()))
+    return bool(words) and all(w in low for w in words)  # a note's topic: every word of it
+
+
+def _states_marked_as_fact(text: str, cited: list[dict]) -> str | None:
+    """A cited line marked not computed (or the like) must not be stated as known: every clause that names it carries
+    the mark; when no clause names it, the point must still carry the mark somewhere."""
+    clauses = [c for c in CLAUSE.split(text) if c and c.strip()]
+    for f in cited:
+        m = MARK.search(f.get("value", "")) or MARK.search(f.get("basis", ""))
+        if not m:
+            continue
+        named = [c for c in clauses if _mentions(c, f)]
+        if (named and any(not MARK.search(c) for c in named)) or (not named and not MARK.search(text)):
+            return f"states as fact what {f['id']} marks {m.group(0).lower()!r}"
+    return None
+
+
 def check_point(pt: dict, rv: Reviewer, facts: dict[str, dict], labels: set[str], banned) -> str | None:
     """None when the point passes every check, else the reason it is dropped."""
     text = str(pt.get("text") or "").strip()
@@ -163,28 +226,26 @@ def check_point(pt: dict, rv: Reviewer, facts: dict[str, dict], labels: set[str]
         return "cites no fact id"
     unknown = [str(i) for i in ids if str(i) not in facts]
     if unknown:
-        return f"unknown fact id {', '.join(unknown)}"
+        return "cites a fact id that is not on this page"  # the LLM's own text is never echoed on the page
     if rv.pair and len(set(map(str, ids))) < 2:
         return "a contradiction must cite both facts of the pair"
     if len(text.split()) > MAX_WORDS:
         return f"more than {MAX_WORDS} words"
     cited = [facts[str(i)] for i in ids]
-    allowed = {n for f in cited for k in ("label", "value", "basis") for n in _nums(f.get(k, ""))}
-    new = [n for n in _nums(text) if n not in allowed]
-    if new:
-        return f"number {new[0]} is not printed in a cited fact"
-    m = banned.search(text) or CALL.search(text)
-    if m:
-        return f"banned or call word {m.group(0)!r}"
-    marked = [f for f in cited if MARK.search(f.get("value", ""))]
-    if marked and not MARK.search(text):
-        return f"states as fact what {marked[0]['id']} marks {MARK.search(marked[0]['value']).group(0)!r}"
+    why = _number_problem(text, cited)
+    if why:
+        return why
+    if banned.search(text) or CALL.search(text):
+        return "banned or call word"  # the word itself is printed on the command line, never on the page
+    why = _states_marked_as_fact(text, cited)
+    if why:
+        return why
     if rv.watch:
         w = str(pt.get("watch") or "").strip().lower()
         if not w:
             return "no watch item"
         if w not in labels:
-            return f"watch item {pt.get('watch')!r} is not a fact label on this page"
+            return "watch item is not a fact label on this page"
     return None
 
 
