@@ -1556,9 +1556,9 @@ Newest at the bottom. One entry per choice, with the reason.
 ## 12 Dec 2026: management say-do, part 1 (promises from earnings call transcripts)
 
 - **Open item (owner's decision, 12 Dec 2026): no git history rewrite now.** The four report pages committed by mistake
-  under `$S/` (commit 10bed85, removed in 2c4f01c) stay in the git history. They hold page text only (no key, token or
-  personal data). A guard test now fails if `git ls-files` lists any path with a `reports/` or `data/` folder at any
-  depth, or any `.pdf` (skipped when not a git checkout). The code package `src/smt/data/` (Python files) is the one
+  under `$S/` (commit 10bed85, removed in 2c4f01c) stay in the git history. They hold page text, including the
+  owner's holding lines (no key or token). Owner's decision 12 Dec 2026: no rewrite; the repo stays public for now.
+  A guard test now fails if `git ls-files` lists any path with a `reports/` or `data/` folder at any depth, or any `.pdf` (skipped when not a git checkout). The code package `src/smt/data/` (Python files) is the one
   allowed `data/` folder: it is code, not data.
 - **Source.** Earnings call transcripts: SEBI LODR regulation 46(2)(oa) has each listed company put the transcript on
   its website within five working days of the call and keep it there. Robots.txt and terms read on 12 Dec 2026, honest
@@ -1655,3 +1655,38 @@ Newest at the bottom. One entry per choice, with the reason.
      speaker's turns hold a question mark (one question and one "Thank you." is a participant). Still rough: a line
      starting "Just to confirm:" can read as a new speaker. Left as an open item; the owner's hand check (`show`) is
      the backstop before any score is trusted.
+
+## 12 Dec 2026: cleanup (comparison words in the reviewers, lease rate label, history note)
+
+- **History note corrected.** The `$S/` pages in git history hold page text including the owner's holding lines, not
+  "page text only". Owner's decision: no rewrite; the repo stays public for now (see the say-do section).
+- **Comparison words in a kept reviewer point (owner's decision; the red team's open RISK of 12 Dec).** Code finds the
+  words (in this order, so "more than half" is not read as "more than"): most of / majority / more than half; less than
+  half; close to / near / about the same as; above / higher / more than / exceeds / greater; below / lower / less than
+  (not when joined to a hyphen: "lower-margin", "near-term"). For each word, the figures are the numbers in its clause
+  (split as the not-computed rule splits) that a cited fact prints in its value, in the order they appear in the text;
+  when the clause does not hold exactly two, the whole point's figures are used. Judged only when there are exactly two
+  figures with the same unit:
+  - above / higher / more than / exceeds / greater: first > second; below / lower / less than: first < second;
+  - close to / near / about the same as: within 10% of the larger (|a - b| <= 10% x the larger);
+  - most of / majority / more than half: smaller / larger > 50%; less than half: < 50%; only for two positive crore
+    amounts (a part of a whole such as payout and free cash flow); a % or x pair is not checked.
+  False: the point is dropped with the fixed reason "comparison does not hold". Not checkable (one figure, units
+  differ, no clear pair, not two amounts): kept, with "(comparison not checked by code)" after it on the page; the
+  command line prints the marked count. The 10% and 50% limits are starting values (review_llm.CLOSE_TOL, HALF).
+- **Lease rate label.** When the lead debt view holds no borrowings, only lease liabilities (view "including leases",
+  borrowings 0 on both dates), reverse_valuation prints "Lease rate (no borrowings) X% before tax = 12-month finance
+  costs / average lease liabilities" instead of "Cost of debt". val_cost_of_debt keeps its name and value; WACC is
+  unchanged. The page row label "Cost of debt (before tax)" is left as it is: the reviewers' input holds the page row
+  labels, so a new label would change it (a new LLM call). TCS before: "Cost of debt 12.8% before tax = 12-month finance
+  costs Rs 1,328 crore to 2026-09-30 / average debt Rs 10,338 crore (...; debt including leases: borrowings Rs 0 crore
+  ...)"; after: "Lease rate (no borrowings) 12.8% before tax = 12-month finance costs Rs 1,328 crore to 2026-09-30 /
+  average lease liabilities Rs 10,338 crore (...)". This closes the open item from the contradiction finder.
+- **Rebuild from the cache: stopped, no real call (0 tokens).** The reviewers' input changed since 12 Dec's run: the
+  say-do merge added two "Management say-do" rows (not available) to every page. Nothing else differs (checked line by
+  line). So the cached replies do not match; a dry run estimates 10,086 (TCS) + 11,682 (TITAN) = 21,768 tokens for a
+  new run. Per the owner's rule no real call was made. Instead the new code checks were run offline on the cached
+  replies against today's page facts (all cited ids unchanged): TCS 8 kept of 14 written (the 12 Dec note said 16; the
+  reply held 6 + 3 + 5 = 14), 6 dropped, 3 kept points marked; TITAN 13 kept of 16, 3 dropped, 3 marked. No point is
+  newly dropped by the comparison rule; every comparison in a kept point that code could not pair is marked. The pages
+  on disk (reports/, 12 Dec) still show the old block until a new run.
