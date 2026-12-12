@@ -19,8 +19,8 @@ def test_tokens_are_recorded():
     assert llm.complete(task="extract", prompt="p" * 30, max_tokens=50) == "ok"
     (day, task, model, calls, hits, tin, tout), = s.llm_usage()
     assert (task, model, calls, hits, tout) == ("extract", "fake", 1, 0, 7)
-    assert tin == estimate_tokens("p" * 30, None, 50)[0] == 20  # 30 / 3 + 10
-    assert llm.run_tokens == 27 and s.llm_tokens_since(_today_start_utc()) == 27
+    assert tin == estimate_tokens("p" * 30, None, 50)[0] == 22  # 30 / 2.5 + 10 (2.5 characters a token, 12 Dec 2026)
+    assert llm.run_tokens == 29 and s.llm_tokens_since(_today_start_utc()) == 29
 
 
 def test_cap_stops_a_call_and_says_what_was_used():
@@ -81,7 +81,7 @@ def test_dry_run_makes_no_call(monkeypatch, capsys):
     llm = FakeLLM(s, {"t": "a"}, max_run_tokens=50)
     assert llm.complete(task="t", prompt="p" * 30, max_tokens=40) == ""
     out = capsys.readouterr().out
-    assert "[dry run] task=t model=fake estimated tokens=60" in out and "WOULD PASS the run cap of 50" in out
+    assert "[dry run] task=t model=fake estimated tokens=62" in out and "WOULD PASS the run cap of 50" in out
     assert llm.sent == 0 and s.count_llm_calls() == 0
 
 
@@ -136,3 +136,26 @@ def test_usage_summary():
 def test_today_starts_at_midnight_india_time():
     # 14 Nov 2026 02:00 IST is 13 Nov 20:30 UTC; the India day began at 13 Nov 18:30 UTC
     assert _today_start_utc(datetime(2026, 11, 13, 20, 30, tzinfo=timezone.utc)) == datetime(2026, 11, 13, 18, 30)
+
+
+def test_the_input_estimate_uses_two_and_a_half_characters_a_token():
+    assert estimate_tokens("x" * 250, None, 0) == (110, 0)  # 250 / 2.5 + 10
+    assert estimate_tokens("x" * 99, "y", 7) == (50, 7)  # 100 / 2.5 + 10
+
+
+def test_a_cut_off_reply_is_recorded_but_never_served_from_the_cache(capsys):
+    s = FeatureStore()
+    llm = FakeLLM(s, {"t": '{"half'}, output_tokens=100)
+    assert llm.complete(task="t", prompt="same", max_tokens=100) == '{"half' and llm.last_stop_reason == "max_tokens"
+    assert "CUT OFF: not cached" in capsys.readouterr().out
+    assert s.cached_llm_response(model="fake", system=None, prompt="same") is None
+    assert s.llm_tokens_since(_today_start_utc()) > 0  # its tokens still count against the caps
+    llm2 = FakeLLM(s, {"t": "ok"}, output_tokens=5)
+    assert llm2.complete(task="t", prompt="same", max_tokens=100) == "ok" and llm2.sent == 1  # asked again, not replayed
+    assert s.cached_llm_response(model="fake", system=None, prompt="same") == "ok"
+
+
+def test_estimate_against_actual_is_printed_after_a_real_call(capsys):
+    FakeLLM(FeatureStore(), {"t": "ok"}, output_tokens=3).complete(task="t", prompt="p" * 25, max_tokens=50)
+    assert "[llm] task=t input estimated 20 vs actual 20 (+0%); output allowance 50, used 3; stop end_turn" in \
+        capsys.readouterr().out

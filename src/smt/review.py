@@ -370,3 +370,13 @@ def run_review(state: dict, lake, store) -> Review:
             desks.append(d)
     rv.desk_reports = desks
     return rv
+
+
+# ---------------------------------------------------------------- the three LLM reviewers (after the code checks)
+
+def case_against(page, review: Review | None, llm, not_asked: str = ""):
+    """Bear advocate, contradiction finder and pre-mortem on the built page (smt.review_llm). Not run when a critical
+    code check failed (a review veto). Text only: no feature, no weight, views unchanged."""
+    from smt.review_llm import run_case_against
+
+    return run_case_against(page, llm, list(review.veto) if review is not None else [], not_asked)
