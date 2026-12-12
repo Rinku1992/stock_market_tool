@@ -342,10 +342,14 @@ def test_each_comparison_word_true_and_false(text, cited, want):
     ("P/E of 30.0x is above an EBIT margin of 25.0%.", [PE, MARGIN]),  # units differ
     ("EBIT margin 25.0% is most of ROIC 26.0%.", [MARGIN, ROIC]),  # not two amounts (part of a whole)
     ("Rs 80 crore is close to Rs 100 crore and above Rs 300 crore at P/E 30.0x.", [PAY, FCF, FCF2, PE]),  # no pair
+    ("P/E of 30.0x is not above 20.0x.", [PE, PE_HIST]),  # negated
+    ("P/E of 30.0x is no higher than 20.0x.", [PE, PE_HIST]),
+    ("P/E of 20.0x is not near 30.0x.", [PE, PE_HIST]),
+    ("P/E of 20.0x isn't really above 30.0x.", [PE, PE_HIST]),
 ])
 def test_comparison_not_checkable_is_kept_and_marked(text, cited):
     cs = comparisons(text, cited)
-    assert cs and all(c.holds is None for c in cs if c.holds is None) and any(c.holds is None for c in cs)
+    assert cs and all(c.holds is None for c in cs)
 
 
 def test_no_comparison_word_no_check():
@@ -368,3 +372,8 @@ def test_false_comparison_drops_and_unchecked_one_is_marked_on_the_page(tmp_path
     page = "\n".join(lines(ca))
     assert f"P/E of 30.0x is above its own history. {NOT_CHECKED} [facts:" in page
     assert "above the median of 20.0x. [facts:" in page and "- dropped: comparison does not hold" in page
+
+
+def test_the_fact_sign_counts_when_the_text_has_none():
+    loss = {"id": "F8", "kind": "figure", "label": "Free cash flow", "value": "Rs -500 crore", "basis": ""}
+    assert verdict("A cash outflow of Rs 500 crore is below payouts of Rs 80 crore.", [loss, PAY]) is True

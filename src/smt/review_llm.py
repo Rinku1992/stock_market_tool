@@ -240,24 +240,34 @@ class Comparison:
     why: str = ""
 
 
-def _compare_words(clause: str) -> list[tuple[str, str]]:
+NEGATED = re.compile(r"(\b(not|no|never|nor)\s+(\w+\s+)?|n['’]t\s+(\w+\s+)?)$", re.I)  # "not above", "isn't really near"
+
+
+def _compare_words(clause: str) -> list[tuple[str, str, bool]]:
+    """(kind, word, negated) per comparison word; a negated word is never judged (red team, 12 Dec 2026)."""
     found, taken = [], []
     for kind, rx in COMPARE:
         for m in rx.finditer(clause):
             if any(m.start() < e and s < m.end() for s, e in taken):
                 continue
             taken.append((m.start(), m.end()))
-            found.append((kind, m.group(0)))
+            found.append((kind, m.group(0), bool(NEGATED.search(clause[:m.start()]))))
     return found
 
 
 def _figures(clause: str, cited: list[dict]) -> list[tuple[float, str]]:
     """Numbers in the clause, in order, that a cited fact prints in its value (dates left out)."""
-    printed = {(n, u) for f in cited for n, _, u in _tokens(f.get("value", ""))}
+    printed: dict[tuple[str, str], set[str]] = {}
+    for f in cited:
+        for n, sg, u in _tokens(f.get("value", "")):
+            printed.setdefault((n, u), set()).add(sg)
     out = []
     for n, sign, unit in _tokens(clause):
-        if "-" in n[1:] or (n, unit) not in printed and (n, "") not in printed:
+        signs = printed.get((n, unit)) or printed.get((n, ""))
+        if "-" in n[1:] or not signs:
             continue
+        if not sign and signs == {"-"}:
+            sign = "-"  # "a loss of Rs 500 crore" citing "Rs -500 crore": the fact's sign counts
         v = float(n) * (-1 if sign == "-" else 1)
         if (v, unit) not in out:
             out.append((v, unit))
@@ -287,11 +297,13 @@ def comparisons(text: str, cited: list[dict]) -> list[Comparison]:
     out = []
     whole = _figures(text, cited)
     for clause in [c for c in CLAUSE.split(text) if c and c.strip()]:
-        for kind, word in _compare_words(clause):
+        for kind, word, negated in _compare_words(clause):
             figs = _figures(clause, cited)
             figs = figs if len(figs) == 2 else whole
             c = Comparison(word, kind)
-            if len(figs) != 2:
+            if negated:
+                c.why = "negated ('not', 'no', 'never' before the word)"
+            elif len(figs) != 2:
                 c.why = f"{len(figs)} cited figure(s), not a pair"
             elif figs[0][1] != figs[1][1]:
                 c.a, c.b, c.why = figs[0], figs[1], "units differ"

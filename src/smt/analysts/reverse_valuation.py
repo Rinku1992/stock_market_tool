@@ -286,9 +286,8 @@ def _step1(ctx, b, parts, gaps, feats) -> Step1 | None:
         return s1
     note = ("; finance costs include lease interest but debt here has no leases (no verified lease figures)"
             if lead.view == "before leases" else "")
-    borrow = [sum(b.fin.get(d, "I", k) or 0.0 for k in ("borrowings_noncurrent", "borrowings_current"))
-              for d in lead.dates]
-    if lead.view == VIEW_LEASES and not any(borrow):
+    borrow = [b.fin.get(d, "I", k) for d in lead.dates for k in ("borrowings_noncurrent", "borrowings_current")]
+    if lead.view == VIEW_LEASES and None not in borrow and not any(borrow):  # missing is never read as zero
         # the lead debt is lease liabilities only: the ratio is a lease rate, not a cost of borrowing (12 Dec 2026);
         # val_cost_of_debt keeps its name and value
         parts.append(f"Lease rate (no borrowings) {_p(kd)} before tax = 12-month finance costs {_cr(fc)} to {lead.end} / "

@@ -1690,3 +1690,22 @@ Newest at the bottom. One entry per choice, with the reason.
   reply held 6 + 3 + 5 = 14), 6 dropped, 3 kept points marked; TITAN 13 kept of 16, 3 dropped, 3 marked. No point is
   newly dropped by the comparison rule; every comparison in a kept point that code could not pair is marked. The pages
   on disk (reports/, 12 Dec) still show the old block until a new run.
+- **Red team (12 Dec 2026): one BLOCK and five RISK items.**
+  1. BLOCK, fixed: a negated comparison ("not above", "no higher than", "isn't really near") was judged as if not
+     negated, so a false point could be kept unmarked and a true one dropped. A comparison word with not / no / never /
+     nor / n't up to one word before it is never judged: the point is kept and marked "(comparison not checked by
+     code)". Tests.
+  2. RISK, open (the owner's spec): the whole-point fallback can pair a figure the word does not compare ("ROIC of
+     26.0% is below the cost of capital; EBIT margin is 25.0%" pairs 26.0% with 25.0% and drops a true point). Kept as
+     specified; a drop only removes text from the page, it never adds a claim.
+  3. RISK, fixed: the sign came from the text only. When the text writes a number without a sign and the cited fact
+     prints it only as negative ("a loss of Rs 500 crore" citing "Rs -500 crore"), the fact's sign counts. Test.
+  4. RISK, open for the owner: the fixed drop reason "comparison does not hold" (the owner's wording) contains "hold",
+     a word in the reviewers' own call-word list; the page's banned-word check does not include it, so the page is
+     written. Left as the owner wrote it; it is our fixed text, not a call.
+  5. RISK, fixed: a new test asserted something always true; it now requires every comparison in those points to be
+     not checked.
+  6. RISK, fixed: the lease-rate condition read a missing borrowing line as zero (`or 0.0`). Now a missing line keeps
+     "Cost of debt" (missing is never zero).
+  After the fixes the offline counts are unchanged: TCS 8 kept of 14, 6 dropped, 3 marked; TITAN 13 of 16, 3 dropped,
+  3 marked; no comparison drops.
