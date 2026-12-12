@@ -23,6 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from smt.analysts.reverse_valuation import WHATIF_HEAD, whatif_tables
+from smt.analysts.say_do import LABEL as LABEL_SD
 from smt.router import LENDER, REAL_ESTATE
 from smt.schema import Call
 
@@ -32,7 +33,7 @@ NA = "not available"
 BANNED = re.compile(r"\bbuy\b|\bsell\b|\btarget|\bfair value\b|\brecommend", re.I)
 FOOTER = "Facts and views from code. Not investment advice. Weights version {}."
 GROUPS = ["Business mix", "Clean numbers", "Cash", "Where the cash went", "Financial health", "Returns", "Price", "What the price assumes", "Value range",
-          "Governance and forensic"]
+          "Governance and forensic", "Management say-do"]
 INTRO = {"Value range": WHATIF_HEAD}
 # sentences of the reverse valuation text copied under the value range block (text only, no maths)
 VR_NOTES = ("Value per share if", "Value per share =", "Each cell:", "The engine does not pick", "Stale price:",
@@ -154,6 +155,17 @@ def cash_table(text: str) -> list[tuple[list[str], list[list[str]]]]:
 
 
 # ---------------------------------------------------------------- building the page from one run
+
+_PROMISE = re.compile(r"Promise \d+, call (\d{4}-\d{2}-\d{2}), ([^:“]+): (“[^”]*”); claim: ([^;]*); result: ([^;]*); "
+                      r"status: (met|missed|not due yet|not checked)\.(?= [A-Z]|$)")
+SD_HEAD = ["Call", "Speaker", "Promise (first 25 words)", "Claim", "Result", "Status"]
+
+
+def say_do_table(text: str) -> list[tuple[list[str], list[list[str]]]]:
+    """One row per promise from the say_do analyst's text."""
+    rows = [list(m.groups()) for m in _PROMISE.finditer(text)]
+    return [(SD_HEAD, rows)] if rows else []
+
 
 def _find(text: str, pattern: str) -> str | None:
     m = re.search(pattern, text or "")
@@ -496,8 +508,22 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
     vr = [x for x in re.split(r"(?<=\.) (?=[A-Z])", rvt) if x.startswith(VR_NOTES)]
     if vr:
         notes.setdefault("Value range", []).extend(dict.fromkeys(vr))
+    # 8. management say-do (promises from earnings call transcripts against filed figures)
+    sd = text.get("say_do", "")
+    SD = "Management say-do"
+    sd_counts = _find(sd, r"Say-do counts: ([^(]+) \(")
+    sd_from = _find(sd, r"Say-do counts: [^(]+ \(([^)]+)\)")
+    rows.append(Row(SD, "Promises by status", sd_counts or missing("earnings call transcripts"), sd_from or "", ()))
+    x = feat("md_promises_met_share")
+    sd_few = _find(sd, r"Say-do score: (too few checkable promises \([^)]*\))")
+    rows.append(Row(SD, "Promises met / (met + missed)", FMT["pct"](x) if x is not None else
+                    f"{NA} ({sd_few})" if sd_few else missing("earnings call transcripts"),
+                    _find(sd, r"Say-do score: met / \(met \+ missed\) = (\d+ / \d+)") or "" if x is not None else "",
+                    ("md_promises_met_share",), "pct"))
+    if sd and "Promise 1," in sd:
+        notes[SD] = [LABEL_SD]
     tables = {"Value range": whatif_tables(rvt), "Business mix": segment_table(bm) + region_table(bm),
-              W: cash_table(ca)}
+              W: cash_table(ca), SD: say_do_table(sd)}
 
     header = [("Symbol", state["symbol"]), ("Stock type", st), ("As of", str(as_of)),
               ("Latest price", f"Rs {px.group(1)} on {px.group(2)}" if px else missing("price")),

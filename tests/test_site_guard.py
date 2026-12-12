@@ -39,10 +39,17 @@ def guard(register, clock=None):
     return SiteGuard(register, today=lambda: TODAY, clock=c, sleep=c.sleep)
 
 
-def test_register_ships_empty():
-    assert load_register() == {}
+def test_register_allows_no_site_yet():
+    """12 Dec 2026: the three company sites checked for transcripts all refuse automated access (DECISIONS.md)."""
+    reg = load_register()
+    assert set(reg) == {"www.tcs.com", "www.titancompany.in", "www.mahindrafinance.com"}
+    assert all(e["allowed"] == "no" and all(e.get(f) for f in sg.FIELDS) for e in reg.values())
+    assert "www.nseindia.com" not in reg
     with pytest.raises(SiteBlocked, match="not in the site register"):
         SiteGuard(today=lambda: TODAY).before_fetch(URL)
+    for host in reg:
+        with pytest.raises(SiteBlocked, match="not allowed"):
+            SiteGuard(today=lambda: date(2026, 12, 13)).before_fetch(f"https://{host}/investors")
 
 
 @pytest.mark.parametrize("url", ["https://www.nseindia.com/api/corporate-announcements",
@@ -50,7 +57,7 @@ def test_register_ships_empty():
                                  "https://www.tcs.com/investor-relations", "https://www.crisil.com/ratings"])
 def test_official_sites_need_an_entry_too(url):
     """Owner's decision, 7 Dec 2026: official sites are not exempt; nseindia.com stays hand-download only."""
-    with pytest.raises(SiteBlocked, match="not in the site register"):
+    with pytest.raises(SiteBlocked, match="not in the site register|not allowed"):
         SiteGuard(today=lambda: TODAY).before_fetch(url)
 
 
