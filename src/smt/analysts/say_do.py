@@ -27,7 +27,7 @@ as_of is never used). Rules (DECISIONS.md, 12 Dec 2026):
 import re
 from dataclasses import dataclass
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from smt.analysts.base import AnalystContext
 from smt.analysts.valuation import _month_end as _me_back, load_fin
@@ -83,16 +83,29 @@ def resolve_period(text: str | None, call_date: date) -> tuple[date | None, str,
     if not t:
         return None, "", "no period said"
     fy = r"(?:FY|F\.Y\.|fiscal(?: year)?) ?'?(\d{4}|\d{2})"
-    m = re.search(r"\bQ([1-4]) ?(?:of )?" + fy + r"\b", t, re.I)
+    m = re.search(r"(?:\bQ([1-4])|\b([1-4]) ?Q) ?(?:of )?" + fy + r"\b", t, re.I)
     if m:
-        return quarter_end(_yr(m.group(2)), int(m.group(1))), "Q", f"Q{m.group(1)} FY{_yr(m.group(2)) % 100:02d}"
+        q, y = int(m.group(1) or m.group(2)), _yr(m.group(3))
+        return quarter_end(y, q), "Q", f"Q{q} FY{y % 100:02d}"
+    m = re.search(r"\b" + fy + r" ?Q([1-4])\b", t, re.I)
+    if m:
+        q, y = int(m.group(2)), _yr(m.group(1))
+        return quarter_end(y, q), "Q", f"Q{q} FY{y % 100:02d}"
     if re.search(r"\bH2\b|second half", t, re.I):
         return None, "", "a second half is not filed as its own period"
     m = re.search(r"\bH1 ?(?:of )?" + fy + r"\b", t, re.I)
     if m:
         y = _yr(m.group(1))
         return date(y - 1, 9, 30), "H", f"H1 FY{y % 100:02d}"
-    m = re.search(r"\bFY ?(\d{4}|\d{2}) ?[-–/] ?(\d{4}|\d{2})\b", t, re.I) or re.search(r"\b" + fy + r"\b", t, re.I)
+    if re.search(r"\bFY ?'?\d{2,4} ?(?:[-–/]|to) ?FY|\bFY ?'?\d{2,4} to \d", t, re.I):
+        return None, "", f"period '{t}' spans several years"
+    m = re.search(r"\bFY ?'?(\d{4}|\d{2}) ?[-–/] ?(\d{4}|\d{2})\b", t, re.I)  # FY2026-27: one fiscal year
+    if m:
+        y0, y1 = _yr(m.group(1)), _yr(m.group(2))
+        if y1 != y0 + 1:
+            return None, "", f"period '{t}' spans several years"
+        return date(y1, 3, 31), "A", f"FY{y1 % 100:02d} (year to {date(y1, 3, 31)})"
+    m = re.search(r"\b" + fy + r"\b", t, re.I)
     if m:
         y = _yr(m.groups()[-1])
         return date(y, 3, 31), "A", f"FY{y % 100:02d} (year to {date(y, 3, 31)})"
@@ -199,7 +212,9 @@ def compute(metric: str, end: date, pt: str, fin, segs: list[dict], segment: str
         x = _filed(fin, end, pt, ["capex"])
         if x is None:
             return _missing(as_of, end, pt, "capex (cash flow)")
-        intang = fin.get(end, pt, "capex_intangibles") or 0.0
+        intang = fin.get(end, pt, "capex_intangibles")
+        if intang is None:  # missing is never zero
+            return Result(None, f"capex on intangible assets for the {PT_WORD[pt]} to {end} not filed", "not checked")
         v = x["capex"] + intang
         return Result(v, f"purchase of property, plant and equipment + intangible assets = {v / 1e7:,.0f} crore, {win}, "
                          f"{_pub(fin, end, pt)}", source=f"financials capex, capex_intangibles {end} {pt} ({fin.basis})")
@@ -243,8 +258,12 @@ def decimals(x: float) -> int:
     return max(0, -e)
 
 
+def _round_half_up(x: float, d: int) -> float:
+    return float(Decimal(str(x)).quantize(Decimal(1).scaleb(-d), rounding=ROUND_HALF_UP))
+
+
 def judge(kind: str, lo: float | None, hi: float | None, r: float) -> bool:
-    """r is already rounded as the page rounds."""
+    """r is already rounded as the page rounds. 'about': r rounded half up to the figure's decimals equals it."""
     if kind == "band":
         return lo <= r <= hi
     if kind == "at_least":
@@ -252,7 +271,7 @@ def judge(kind: str, lo: float | None, hi: float | None, r: float) -> bool:
     if kind == "at_most":
         return r <= hi
     fig = lo if lo is not None else hi
-    return round(r, decimals(fig)) == fig
+    return _round_half_up(r, decimals(fig)) == fig
 
 
 def claim_text(p: dict) -> str:
@@ -296,6 +315,8 @@ def assess(p: dict, fin, segs: list[dict], lender: bool, as_of: date) -> tuple[s
     end, pt, how = resolve_period(p.get("period_text"), p["call_date"])
     if end is None:
         return "not checked", how, ""
+    if end <= p["call_date"]:
+        return "not checked", f"{how}: the period ended before the call (a past result, not a promise)", ""
     if end > as_of:
         return "not due yet", f"{how}: the period ends {end}", ""
     unit = p.get("unit") or ""

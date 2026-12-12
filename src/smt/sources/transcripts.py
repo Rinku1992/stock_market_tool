@@ -58,10 +58,13 @@ METRICS = {
     "other": "any other metric",
 }
 KINDS = ("band", "at_least", "at_most", "about")
-_AT_LEAST = re.compile(r"\b(at least|more than|above|over|upwards of|north of|exceed\w*|minimum|or more|or higher|"
-                       r"or better|plus)\b|\+|>", re.I)
-_AT_MOST = re.compile(r"\b(at most|less than|below|under|up to|upto|within|maximum|or less|or lower|not more than|"
-                      r"cap\w*)\b|<", re.I)
+# words that mark a floor or a ceiling; the short ones ("above", "over", "plus", "+", "under", "below") only right before
+# a number, so "over the year" or "capex" do not count (red team, 12 Dec 2026)
+_AT_LEAST = re.compile(r"\b(at least|more than|upwards of|north of|exceed\w*|a minimum of|or more|or higher|or better)\b|"
+                       r"(\b(above|over|plus)\s+|\+\s*|>\s*)(rs\.?\s*)?\d", re.I)
+_AT_MOST = re.compile(r"\b(at most|less than|up to|upto|within|a maximum of|or less|or lower|not more than|capped at|"
+                      r"a ceiling of)\b|(\b(below|under)\s+|<\s*)(rs\.?\s*)?\d", re.I)
+_FALL = re.compile(r"\b(declin\w*|fall\w*|fell|drop\w*|contract\w*|de-?grow\w*|negative|shrink\w*|lower by|down by)\b", re.I)
 _UNITS = {"%": "%", "percent": "%", "per cent": "%", "percentage": "%", "crore": "crore", "crores": "crore",
           "cr": "crore", "rs crore": "crore", "bps": "bps", "basis points": "bps", "bp": "bps"}
 
@@ -130,7 +133,8 @@ def kept_text(sents: list[Sentence], keep: list[int]) -> str:
 
 
 def squash(s: str) -> str:
-    return re.sub(r"\s+", "", s or "")
+    """Whitespace runs read as one space (never removed: "1 5%" must not match "15%")."""
+    return re.sub(r"\s+", " ", s or "").strip()
 
 
 # ---------------------------------------------------------------- LLM
@@ -219,7 +223,7 @@ def _speakers_asking(sents: list[Sentence]) -> set[str]:
         seen.add((s.turn, s.speaker))
         words = " ".join(x.text for x in sents if x.turn == s.turn)
         by.setdefault(s.speaker, []).append("?" in words)
-    return {k for k, v in by.items() if k and sum(v) * 2 > len(v)}
+    return {k for k, v in by.items() if k and sum(v) * 2 >= len(v)}
 
 
 @dataclass
@@ -248,7 +252,7 @@ def check_promise(p: dict, full_text: str, sents: list[Sentence], asking: set[st
     turn_text: dict[int, str] = {}
     turn_spk: dict[int, str] = {}
     for s in sents:
-        turn_text[s.turn] = turn_text.get(s.turn, "") + squash(s.text)
+        turn_text[s.turn] = (turn_text.get(s.turn, "") + " " + squash(s.text)).strip()
         turn_spk[s.turn] = s.speaker
     owners = [t for t, x in turn_text.items() if sq in x]
     if not owners:
@@ -280,6 +284,12 @@ def check_promise(p: dict, full_text: str, sents: list[Sentence], asking: set[st
         return Checked(p, False, "at_most needs a high figure and a word such as 'up to' in the quote", spk)
     if kind == "about" and (lo is None and hi is None or (lo is not None and hi is not None and lo != hi)):
         return Checked(p, False, "about needs one figure", spk)
+    if metric.endswith("_growth") and _FALL.search(q):
+        return Checked(p, False, "the quote speaks of a fall: the sign is not checked by code", spk)
+    from smt.report import BANNED  # the page's own list: these fields are printed outside quote marks
+
+    if any(BANNED.search(str(p.get(k) or "")) for k in ("period", "basis", "unit")):
+        return Checked(p, False, "period, basis or unit holds a word the page does not print", spk)
     in_quote = numbers_in(q)
     fields = [str(p.get(k) or "") for k in ("period", "basis", "unit", "metric_as_said")]
     nums = numbers_in(" ".join(fields)) | {d for d in (_dec(x) for x in (lo, hi) if x is not None) if d is not None}

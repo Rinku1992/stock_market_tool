@@ -2,7 +2,7 @@
 
 Synthetic transcript of Acme's call on 2026-01-12 (mocked LLM). Filed figures (crore, consolidated):
     FY26 (year to 2026-03-31, filed 2026-04-20): revenue 4,000; profit before exceptional items 1,000; finance costs 20;
-        other income 20 -> EBIT 1,000 -> EBIT margin 25.0%; capex 450 (PPE) -> capex Rs 450 crore
+        other income 20 -> EBIT 1,000 -> EBIT margin 25.0%; capex 450 (PPE) + 0 (intangibles, filed zero) -> capex Rs 450 crore
     Q4 FY26 (quarter to 2026-03-31): revenue 1,080; Q4 FY25 (quarter to 2025-03-31): revenue 1,000 -> growth 8.0%
     Q2 FY27 (quarter to 2026-09-30, filed 2026-10-20): revenue 1,210; Q2 FY26 (filed 2025-10-20): revenue 1,100 -> +10.0%
 Promises: EBIT margin 24% to 26% FY26 -> 25.0%: met. Revenue growth at least 10% Q4 FY26 -> 8.0%: missed. Capex up to
@@ -203,7 +203,7 @@ FY26 = "2026-04-20"
 FILED = [
     ("2026-03-31", "A", "pl", "revenue", 4000, FY26), ("2026-03-31", "A", "pl", "pbt_before_exceptional", 1000, FY26),
     ("2026-03-31", "A", "pl", "finance_costs", 20, FY26), ("2026-03-31", "A", "pl", "other_income", 20, FY26),
-    ("2026-03-31", "A", "cf", "capex", 450, FY26),
+    ("2026-03-31", "A", "cf", "capex", 450, FY26), ("2026-03-31", "A", "cf", "capex_intangibles", 0, FY26),
     ("2026-03-31", "Q", "pl", "revenue", 1080, FY26), ("2025-03-31", "Q", "pl", "revenue", 1000, "2025-04-20"),
     ("2025-09-30", "Q", "pl", "revenue", 1100, "2025-10-20"), ("2026-09-30", "Q", "pl", "revenue", 1210, "2026-10-20"),
 ]
@@ -426,3 +426,62 @@ def test_no_data_reports_or_pdfs_in_git():
         elif "data" in parts[:-1] and not (path.startswith("src/smt/data/") and path.endswith(".py")):
             bad.append(path)
     assert bad == [], f"tracked files that must stay out of git: {bad}"
+
+
+# ---------------------------------------------------------------- red team fixes (12 Dec 2026)
+
+def test_split_digits_do_not_pass_the_quote_check():
+    text = "Ravi Kumar: We expect revenue growth of 15% in FY27. Thank you."
+    p = {"quote": "We expect revenue growth of 1 5% in FY27.", "speaker": "Ravi Kumar", "metric": "revenue_growth",
+         "metric_as_said": "revenue growth", "kind": "band", "low": 1, "high": 5, "unit": "%", "period": "FY27",
+         "basis": ""}
+    s = tr.sentences(text)
+    assert tr.check_promise(p, text, s).reason == "quote not in the transcript word for word"
+
+
+def test_missing_intangibles_is_not_zero(tmp_path):
+    filed = [r for r in FILED if r[3] != "capex_intangibles"]
+    f = run(lake_with(tmp_path, [P["capex"]], filed=filed))[0].finding
+    assert "capex on intangible assets for the year to 2026-03-31 not filed; status: not checked" in f
+
+
+def test_cue_words_need_a_number_after_the_short_ones():
+    assert not tr._AT_MOST.search("Our capex will be Rs 500 crore in FY26.")
+    assert not tr._AT_LEAST.search("Growth over the year was 10%.")
+    assert tr._AT_LEAST.search("growth above 10%") and tr._AT_LEAST.search("+12% growth")
+    assert tr._AT_MOST.search("capex capped at Rs 500 crore") and tr._AT_MOST.search("under 5% attrition")
+
+
+def test_a_fall_is_not_read_as_growth():
+    text = "Ravi Kumar: Revenue will decline about 5% in FY27. Thank you."
+    p = {"quote": "Revenue will decline about 5% in FY27.", "speaker": "Ravi Kumar", "metric": "revenue_growth",
+         "metric_as_said": "revenue", "kind": "about", "low": 5, "high": 5, "unit": "%", "period": "FY27", "basis": ""}
+    assert "fall" in tr.check_promise(p, text, tr.sentences(text)).reason
+
+
+def test_banned_word_in_a_printed_field_is_dropped():
+    c = check(dict(P["band"], basis="target basis"))
+    assert c.reason == "period, basis or unit holds a word the page does not print"
+
+
+def test_period_ended_before_the_call_is_not_a_promise():
+    p = dict(P["band"], figure_low=24, figure_high=26, call_date=date(2026, 5, 1), period_text="FY26")
+    st, text, _ = assess(p, Fin([], "consolidated"), [], False, AS_OF)
+    assert st == "not checked" and "ended before the call" in text
+
+
+@pytest.mark.parametrize("text,end,pt", [
+    ("FY27 Q3", date(2026, 12, 31), "Q"), ("3QFY27", date(2026, 12, 31), "Q"), ("3Q FY27", date(2026, 12, 31), "Q"),
+    ("FY27-30", None, ""), ("FY27-FY30", None, ""), ("FY27 to FY28", None, ""), ("FY26-27", date(2027, 3, 31), "A")])
+def test_more_period_forms(text, end, pt):
+    assert resolve_period(text, CALL)[:2] == (end, pt)
+
+
+def test_about_rounds_half_up():
+    assert judge("about", 25, 25, 24.5) and not judge("about", 25, 25, 25.5)
+    assert judge("about", 24, 24, 23.5) and not judge("about", 24, 24, 24.5)
+
+
+def test_one_question_and_one_thanks_is_a_participant():
+    text = "Moderator: Next question.\nAsha Rao: Will margins rise?\nRavi Kumar: Yes.\nAsha Rao: Thank you."
+    assert "Asha Rao" in tr._speakers_asking(tr.sentences(text))

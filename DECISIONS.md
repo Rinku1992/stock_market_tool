@@ -1634,3 +1634,24 @@ Newest at the bottom. One entry per choice, with the reason.
   deal wins) cannot be checked yet: they show "not checked". FY25 results are not loaded, so FY26 full-year growth
   promises are "not checked" until they are. The participant rule is rough (question marks). PDF text extraction can
   break a sentence across a page header; such a quote fails the check and is dropped, never repaired.
+- **Red team (12 Dec 2026): two BLOCK and seven RISK items; all fixed except the rough participant rule.**
+  1. BLOCK, fixed: the quote check removed all whitespace, so "1 5%" matched "15%" and gave the figures 1 to 5. Whitespace
+     runs now count as one space (never removed). Test.
+  2. BLOCK, fixed: capex read missing intangibles as zero. Now "not checked: capex on intangible assets not filed"
+     (a filed zero is still read as zero). Test.
+  3. RISK, fixed: cue words were loose ("cap..." matched capex; "over", "above", "plus", "+" anywhere). The short words
+     (above, over, plus, +, below, under) now count only right before a number; "capped at" and "a ceiling of" replace
+     "cap...". Test.
+  4. RISK, fixed: a fall could be read as growth. A growth promise whose quote speaks of a fall (decline, fall, drop,
+     contract, de-grow, negative, shrink, lower by, down by) is dropped: the sign is not checked by code. Test.
+  5. RISK, fixed: a past result listed as a promise was matched and came out met. A period that ended on or before the
+     call is "not checked: a past result, not a promise". Test.
+  6. RISK, fixed: "FY27 Q3", "3QFY27" now read as quarters; "FY27-30", "FY27-FY30", "FY27 to FY28" are spans of
+     years: not checked; "FY2026-27" stays one year. Tests.
+  7. RISK, fixed: "about" used round-half-to-even. Now half up (24.5 is about 25; 25.5 is not). Test.
+  8. RISK, fixed: period, basis and unit are printed outside quote marks, so a banned word there could stop the page
+     being written. Such a promise is dropped at the check. Test.
+  9. RISK, partly fixed: the participant rule now counts a speaker as a participant when at least half of the
+     speaker's turns hold a question mark (one question and one "Thank you." is a participant). Still rough: a line
+     starting "Just to confirm:" can read as a new speaker. Left as an open item; the owner's hand check (`show`) is
+     the backstop before any score is trusted.
