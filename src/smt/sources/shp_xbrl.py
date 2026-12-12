@@ -12,7 +12,10 @@ Rules (DECISIONS.md, 12 Dec 2026):
 - Pledged or otherwise encumbered shares: the promoter members' sum, stored on the promoter row.
 - Sum check: the five groups add up to 100% +/- 0.1 point of total shares; else every row of the quarter is stored with
   quarter_ok = false and the reason, and the quarter is never used.
-- Every fact used must be dated at the quarter end (instant or period end); otherwise the file is refused.
+- Every fact of a mapped element must be dated at the quarter end (instant or period end); otherwise the file is
+  refused. Total shares not filed: refused. A member's value is the first listed element filed for it (two elements
+  are never added up); only facts whose context carries exactly that one member count.
+- The adapter refuses to store while the map is not verified on a real filing.
 - Missing is never zero: a group with no fact is not stored as 0 shares; the sum check then fails and says which.
 - published_at = the end of the filing day, India time (the owner's date, never guessed): a pattern filed on day D is
   used from D + 1.
@@ -85,8 +88,20 @@ def elements(payload: bytes) -> list[str]:
     return sorted(set(lines))
 
 
+def _member_value(facts: list[Fact], names: list[str], member: str, end: date) -> float | None:
+    """One member's value: the FIRST listed element that is filed for it (never two elements added up). Only facts whose
+    context carries this one member and no other dimension count, so a fact is never counted under two members."""
+    for n in names:
+        vals = [f.value for f in facts if f.name == n and f.end == end and f.members == (member,)]
+        if len(vals) > 1:
+            raise ValueError(f"{n} is filed {len(vals)} times for {member or 'no member'} on {end}")
+        if vals:
+            return vals[0]
+    return None
+
+
 def _sum(facts: list[Fact], names: list[str], members: list[str], end: date) -> float | None:
-    vals = [f.value for f in facts if f.name in names and f.end == end and any(m in members for m in f.members)]
+    vals = [v for v in (_member_value(facts, names, m, end) for m in members) if v is not None]
     return sum(vals) if vals else None
 
 
@@ -99,8 +114,8 @@ def parse(payload: bytes, instrument_id: str, period_end: date, filed_on: date, 
     if not used:
         raise ValueError("no share count, % or pledge element of the map in this file (print `elements` and fix the map)")
     wrong = sorted({str(f.end) for f in used if f.end != period_end})
-    if wrong and not any(f.end == period_end for f in used):
-        raise ValueError(f"the file's dates {', '.join(wrong)} are not the quarter end {period_end}")
+    if wrong:  # every fact of a mapped element must be dated at the quarter end
+        raise ValueError(f"the file has facts dated {', '.join(wrong)}, not the quarter end {period_end}; refused")
     # total shares: the first listed total member that is filed (a sum would count a dimensionless copy twice)
     total = next((v for v in (_sum(facts, el["shares"], [t], period_end) for t in mem["total"]) if v is not None), None)
     doc = hashlib.sha256(payload).hexdigest()
@@ -109,9 +124,9 @@ def parse(payload: bytes, instrument_id: str, period_end: date, filed_on: date, 
     filed = {g: _sum(facts, el["pct"], mem[g], period_end) for g in GROUPS}
     pledged = _sum(facts, el["pledged"], mem["promoter"], period_end)
     missing = [g for g in GROUPS if shares[g] is None and g != "promoter"]
-    if total is None or total <= 0:
-        ok, note = False, "total shares not filed"
-    elif missing:
+    if total is None or total <= 0:  # nothing to divide by: the file is refused, no row stored with a made-up %
+        raise ValueError("total shares not filed in this file; refused")
+    if missing:
         ok, note = False, f"no share count for {', '.join(missing)} (missing is never zero)"
     else:
         s = sum((shares[g] or 0.0) for g in GROUPS) / total * 100  # promoter missing = widely held (no promoter group)
@@ -124,7 +139,7 @@ def parse(payload: bytes, instrument_id: str, period_end: date, filed_on: date, 
         if n is None:
             continue
         rows.append({"instrument_id": instrument_id, "period_end": period_end, "holder_category": g, "shares": n,
-                     "pct": (n / total * 100) if total else 0.0, "filed_pct": None if g == "total" else filed[g],
+                     "pct": n / total * 100, "filed_pct": None if g == "total" else filed[g],
                      "pledged_shares": pledged if g == "promoter" else None, "quarter_ok": ok, "check_note": note,
                      "doc_id": doc, "published_at": published})
     return rows
@@ -137,9 +152,12 @@ class ShpXbrlFile:
     dataset = "shareholding"
     raw_ext = "xml"
 
-    def __init__(self, path: str | Path, instrument_id: str, period_end: date, filed_on: date, m: dict | None = None):
+    def __init__(self, path: str | Path, instrument_id: str, period_end: date, filed_on: date, m: dict | None = None,
+                 allow_unverified: bool = False):
         self.path, self.instrument_id, self.period_end, self.filed_on = Path(path), instrument_id, period_end, filed_on
-        self.m = m
+        self.m = m or load_map()
+        if not self.m.get("verified_on_real_filing") and not allow_unverified:  # tests only may pass allow_unverified
+            raise ValueError("shp_map.json is not verified on a real filing: nothing may be stored yet")
 
     @property
     def context(self) -> dict:

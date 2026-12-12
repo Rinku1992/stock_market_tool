@@ -68,7 +68,7 @@ def store(tmp_path, quarters, totals=None):
         total = (totals or {}).get(end, 1000)
         path = tmp_path / f"shp_{end}.xml"
         path.write_bytes(xbrl(end, groups, total, pledged))
-        ingest(shp_xbrl.ShpXbrlFile(path, ISIN, end, filed, M), lake)
+        ingest(shp_xbrl.ShpXbrlFile(path, ISIN, end, filed, M, allow_unverified=True), lake)
     return lake
 
 
@@ -195,3 +195,65 @@ def test_as_of_a_filing_after_today_is_not_used(tmp_path):
 def test_no_data(tmp_path):
     rep, _ = run(Lake(tmp_path / "lake"))
     assert "No usable shareholding pattern loaded" in rep.finding and rep.could_not_check
+
+
+# ---------------------------------------------------------------- red team fixes (12 Dec 2026)
+
+def test_checks_fire_at_exactly_the_limit(tmp_path):
+    q1 = (date(2025, 9, 30), date(2025, 10, 15), G(520, 180, 100), 0)
+    q2 = (date(2026, 6, 30), date(2026, 7, 15), G(500, 200, 100), 50)  # 10.00%
+    q3 = (date(2026, 9, 30), date(2026, 10, 15), G(500, 200, 100), 75)  # 15.00%: +5.0 points; promoter 52 -> 50: -2.0
+    f = run(store(tmp_path, [q1, q2, q3]))[0].finding
+    assert "Check: pledge rose +5.0 points of promoter holding in a quarter (limit 5 points)." in f
+    assert "Check: promoter holding fell -2.0 points in a year (limit 2 points)." in f
+
+
+def test_no_per_quarter_check_across_a_gap(tmp_path):
+    q1 = (date(2026, 3, 31), date(2026, 4, 15), G(500, 200, 100), 0)
+    q3 = (date(2026, 9, 30), date(2026, 10, 15), G(500, 200, 100), 75)
+    f = run(store(tmp_path, [q1, q3]))[0].finding
+    assert "2026-03-31 is not the quarter before 2026-09-30: no per-quarter pledge Check." in f
+    assert "pledge rose" not in f
+
+
+def test_two_share_elements_are_never_added():
+    raw = xbrl(SEP26[0], SEP26[2], 1000, 60).replace(
+        b"</xbrli:xbrl>", f"<in-shp:{EL['shares'][1]} contextRef='promoter'>500</in-shp:{EL['shares'][1]}></xbrli:xbrl>".encode())
+    rows = {r["holder_category"]: r for r in shp_xbrl.parse(raw, ISIN, SEP26[0], SEP26[1], M)}
+    assert rows["promoter"]["shares"] == 500 and rows["promoter"]["quarter_ok"]
+
+
+def test_mixed_dates_and_missing_total_are_refused():
+    raw = xbrl(SEP26[0], SEP26[2]) + b""
+    mixed = raw.replace(b"</xbrli:xbrl>", b"<xbrli:context id='old'><xbrli:entity><xbrli:identifier scheme='x'>X"
+                        b"</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:instant>2026-06-30</xbrli:instant>"
+                        b"</xbrli:period></xbrli:context><in-shp:" + EL["shares"][0].encode() + b" contextRef='old'>9"
+                        b"</in-shp:" + EL["shares"][0].encode() + b"></xbrli:xbrl>")
+    with pytest.raises(ValueError, match="dated 2026-06-30"):
+        shp_xbrl.parse(mixed, ISIN, SEP26[0], SEP26[1], M)
+    no_total = raw.replace(f"contextRef='T' unitRef='shares' decimals='0'>1000".encode(), b"contextRef='nope'>1000")
+    with pytest.raises(ValueError, match="total shares not filed"):
+        shp_xbrl.parse(no_total, ISIN, SEP26[0], SEP26[1], M)
+
+
+def test_adapter_refuses_an_unverified_map(tmp_path):
+    with pytest.raises(ValueError, match="not verified"):
+        shp_xbrl.ShpXbrlFile(tmp_path / "x.xml", ISIN, SEP26[0], SEP26[1], M)
+
+
+def test_a_revised_filing_is_never_mixed_with_the_old_one(tmp_path):
+    lake = store(tmp_path, [JUN26, SEP26])
+    revised = G(500, 200, 100)
+    del revised["promoter"]  # the re-filing has no promoter row and fails the sum check
+    path = tmp_path / "revised.xml"
+    path.write_bytes(xbrl(SEP26[0], revised, 1000, None))
+    ingest(shp_xbrl.ShpXbrlFile(path, ISIN, SEP26[0], date(2026, 11, 1), M, allow_unverified=True), lake)
+    rep, feat = run(lake)
+    assert "Quarter to 2026-09-30 not used" in rep.finding and "Quarter to 2026-06-30 (filed" in rep.finding
+    assert feat("own_pledge_pct") == pytest.approx(30 / 510)
+
+
+def test_year_ago_stored_but_failed_is_said(tmp_path):
+    bad = (date(2025, 9, 30), date(2025, 10, 15), G(530, 180, 90, r=170), 0)  # 102%
+    f = run(store(tmp_path, [bad, JUN26, SEP26]))[0].finding
+    assert "the quarter to 2025-09-30 is stored but not used (sum check failed)" in f

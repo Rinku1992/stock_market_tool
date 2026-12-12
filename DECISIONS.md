@@ -1757,3 +1757,20 @@ Newest at the bottom. One entry per choice, with the reason.
   block "Ownership" (after Governance and forensic) with the label "facts, not signals". `python -m smt.ownership_cli
   show SYMBOL` prints every stored figure with its file hash and filing date for the hand check.
 - **Not done:** promoter group debt, insider trades, bulk and block deals (later ownership parts).
+- **Red team (12 Dec 2026): one BLOCK and six RISK items, all fixed.**
+  1. BLOCK, fixed: "pledge up >= 5 points" missed exactly 5 points (0.15 - 0.10 is 0.04999... in floats), and the
+     promoter-fall Check had the same flaw. Both now compare points rounded to one decimal, as printed. Boundary test.
+  2. RISK, fixed: two share elements (and two pledge elements) were added up for a member, which doubles every group
+     without failing the 100% check. Now the first listed element filed for a member is used; a member filed twice for
+     one element refuses the file; only facts whose context carries exactly that one member count. Test.
+  3. RISK, fixed: with total shares not filed, rows were stored with pct 0.0. Such a file is now refused. Test.
+  4. RISK, fixed: a revised filing could mix with the old one (latest row per group). The analyst now uses all rows of
+     the latest filing known at as_of for each quarter and none from an older one; a quarter counts only when every
+     row passed. Test.
+  5. RISK, fixed: "in a quarter" was applied against an older stored quarter when one was missing. The per-quarter
+     pledge Check runs only against the quarter just before; otherwise the change is printed with that note. A year-ago
+     quarter that is stored but failed the sum check is now said so (not "not loaded"). Tests.
+  6. RISK, fixed: the docs said every fact must be dated at the quarter end, but the code only refused a file with no
+     such fact. Now any fact of a mapped element with another date refuses the file. Test.
+  7. RISK, fixed: only the command line checked the verified flag. The adapter itself now refuses an unverified map
+     (tests pass allow_unverified=True explicitly). Test.

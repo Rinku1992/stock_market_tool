@@ -45,12 +45,17 @@ def load_shareholding(lake, instrument_id: str | None, as_of: date) -> list[dict
         return []
     cols = ["period_end", "holder_category", "shares", "pct", "filed_pct", "pledged_shares", "quarter_ok", "check_note",
             "doc_id", "source"]
+    # one file per quarter: the latest filing known at as_of, all its rows and no row from an older filing (a revised
+    # pattern that drops a group must not be mixed with the old one)
     rows = lake.query(
-        f"""SELECT {', '.join(cols)}, epoch(published_at) FROM (
-                SELECT *, row_number() OVER (PARTITION BY period_end, holder_category
-                                             ORDER BY published_at DESC, ingested_at DESC) AS rn
-                FROM {lake.read_sql('shareholding')} WHERE instrument_id = ? AND published_at <= ?)
-            WHERE rn = 1 ORDER BY period_end""", [instrument_id, market_close_utc(as_of)])
+        f"""WITH known AS (SELECT * FROM {lake.read_sql('shareholding')} WHERE instrument_id = ? AND published_at <= ?),
+                 latest AS (SELECT period_end, arg_max(doc_id, epoch(published_at) * 1e6 + epoch(ingested_at)) AS doc
+                            FROM known GROUP BY period_end)
+            SELECT {', '.join('k.' + c for c in cols)}, epoch(k.published_at) FROM known k
+            JOIN latest l ON k.period_end = l.period_end AND k.doc_id = l.doc
+            QUALIFY row_number() OVER (PARTITION BY k.period_end, k.holder_category
+                                       ORDER BY k.published_at DESC, k.ingested_at DESC) = 1
+            ORDER BY k.period_end""", [instrument_id, market_close_utc(as_of)])
     out = []
     for r in rows:
         d = dict(zip(cols, r[:-1]))
@@ -67,11 +72,11 @@ def quarters(rows: list[dict]) -> tuple[dict[date, dict[str, dict]], list[str]]:
     good, skipped = {}, []
     for q, g in sorted(by.items()):
         any_row = next(iter(g.values()))
-        if any_row["quarter_ok"] and "total" in g:
+        if all(r["quarter_ok"] for r in g.values()) and "total" in g:
             good[q] = g
         else:
             skipped.append(f"Quarter to {q} not used: {any_row['check_note'] or 'sum check failed'}.")
-    return good, skipped
+    return good, skipped, set(by)
 
 
 def _pct(g: dict, k: str) -> float | None:
@@ -86,13 +91,19 @@ def _pledge(g: dict) -> float | None:
     return r["pledged_shares"] / r["shares"]
 
 
+def _prev_quarter(q: date) -> date:
+    from smt.analysts.valuation import _month_end
+
+    return _month_end(q.year, q.month - 3)
+
+
 def _pts(x: float) -> str:
     return f"{x * 100:+.1f} points"
 
 
 def ownership(ctx: AnalystContext) -> AnalystReport:
     lim = load_limits()["limits"]
-    good, skipped = quarters(load_shareholding(ctx.lake, ctx.instrument_id, ctx.as_of))
+    good, skipped, stored = quarters(load_shareholding(ctx.lake, ctx.instrument_id, ctx.as_of))
     parts, gaps, feats, checks = [LABEL], [], {}, []
     parts += skipped
     if not good:
@@ -139,14 +150,18 @@ def ownership(ctx: AnalystContext) -> AnalystReport:
             if pp is None:
                 parts.append(f"Pledge change: not available (pledge not filed for {p}).")
             else:
+                rise = round((pl - pp) * 100, 1)  # in points, rounded as printed (0.15 - 0.10 is 4.999... in floats)
                 parts.append(f"Pledge change against {p}: {_pts(pl - pp)} of promoter holding.")
-                if pl - pp >= lim["pledge_rise_quarter_points"]:
+                if p != _prev_quarter(q):
+                    parts.append(f"{p} is not the quarter before {q}: no per-quarter pledge Check.")
+                elif rise >= round(lim["pledge_rise_quarter_points"] * 100, 1):
                     checks.append(f"Check: pledge rose {_pts(pl - pp)} of promoter holding in a quarter (limit "
                                   f"{lim['pledge_rise_quarter_points'] * 100:.0f} points).")
     ya = date(q.year - 1, q.month, q.day)
     if len(qs) >= 2:
         if ya not in good:
-            parts.append(f"Change against a year earlier: not available (the quarter to {ya} is not loaded).")
+            why = "is stored but not used (sum check failed)" if ya in stored else "is not loaded"
+            parts.append(f"Change against a year earlier: not available (the quarter to {ya} {why}).")
             gaps.append(f"ownership: shareholding for {ya} not loaded")
         else:
             old = good[ya]
@@ -158,7 +173,7 @@ def ownership(ctx: AnalystContext) -> AnalystReport:
             if held and "promoter" in old:
                 ch = _pct(cur, "promoter") - _pct(old, "promoter")
                 feats["own_promoter_chg_1y"] = ch
-                if -ch >= lim["promoter_fall_year_points"]:
+                if round(-ch * 100, 1) >= round(lim["promoter_fall_year_points"] * 100, 1):
                     checks.append(f"Check: promoter holding fell {_pts(ch)} in a year (limit "
                                   f"{lim['promoter_fall_year_points'] * 100:.0f} points).")
     parts += checks
