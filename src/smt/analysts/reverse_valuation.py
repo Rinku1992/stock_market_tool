@@ -38,7 +38,7 @@ from smt.analysts import cost_of_capital as cc
 from smt.analysts.base import AnalystContext
 from smt.analysts.market_activity import beta_1y
 from smt.analysts.valuation import (CASH_LABEL, CRORE, REAL_ESTATE, _base, _cash, _cr, _ebit, _month_end, _no_data,
-                                    _report, lead_capital, market_value, roe_inputs, share_count)
+                                    VIEW_LEASES, _report, lead_capital, market_value, roe_inputs, share_count)
 from smt.router import LENDER
 from smt.schema import AnalystReport
 
@@ -286,8 +286,15 @@ def _step1(ctx, b, parts, gaps, feats) -> Step1 | None:
         return s1
     note = ("; finance costs include lease interest but debt here has no leases (no verified lease figures)"
             if lead.view == "before leases" else "")
-    parts.append(f"Cost of debt {_p(kd)} before tax = 12-month finance costs {_cr(fc)} to {lead.end} / average debt "
-                 f"{_cr(avg_debt)} ({how}; debt {lead.view}: {lead.debt_text}){note}.")
+    borrow = [b.fin.get(d, "I", k) for d in lead.dates for k in ("borrowings_noncurrent", "borrowings_current")]
+    if lead.view == VIEW_LEASES and None not in borrow and not any(borrow):  # missing is never read as zero
+        # the lead debt is lease liabilities only: the ratio is a lease rate, not a cost of borrowing (12 Dec 2026);
+        # val_cost_of_debt keeps its name and value
+        parts.append(f"Lease rate (no borrowings) {_p(kd)} before tax = 12-month finance costs {_cr(fc)} to {lead.end} / "
+                     f"average lease liabilities {_cr(avg_debt)} ({how}; {lead.debt_text}).")
+    else:
+        parts.append(f"Cost of debt {_p(kd)} before tax = 12-month finance costs {_cr(fc)} to {lead.end} / average debt "
+                     f"{_cr(avg_debt)} ({how}; debt {lead.view}: {lead.debt_text}){note}.")
     feats["val_cost_of_debt"] = kd
     mcap = market_value(ctx, b)
     if mcap.value is None:

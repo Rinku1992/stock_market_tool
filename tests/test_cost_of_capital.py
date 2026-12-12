@@ -260,3 +260,26 @@ def test_lender_roe_against_cost_of_equity(tmp_path, coc):
            "(base +10.5)." in f
     assert feat(ctx, "val_roe_spread") == pytest.approx(560 / 2600 - 0.110)
     assert feat(ctx, "val_wacc") is None and feat(ctx, "val_roic_spread") is None
+
+
+def test_lease_rate_label_when_the_lead_debt_is_leases_only(build, coc):
+    """12 Dec 2026: no borrowings, only lease liabilities -> 'Lease rate (no borrowings)', not 'Cost of debt';
+    val_cost_of_debt keeps its name and value. Leases FY25 200 + 500 = 700, FY24 150 + 450 = 600, average 650;
+    finance costs 80 -> 80 / 650 = 12.3%."""
+    from test_adjustments import FY24, FY25, f as fact
+
+    zero = {k: {"bs": [("BorrowingsNoncurrent", 0), ("BorrowingsCurrent", 0)]} for k in ("sep24", "sep25")}
+    rows = [fact("lease_liabilities_current", FY25, 200), fact("lease_liabilities_noncurrent", FY25, 500),
+            fact("lease_liabilities_current", FY24, 150), fact("lease_liabilities_noncurrent", FY24, 450),
+            fact("interest_on_lease_liabilities", FY25, 30)]
+    ctx = build(rows, extra=zero)
+    txt = reverse_valuation(ctx).finding
+    assert ("Lease rate (no borrowings) 12.3% before tax = 12-month finance costs Rs 80 crore to 2025-09-30 / average "
+            "lease liabilities Rs 650 crore (average of 2024-09-30 and 2025-09-30; borrowings Rs 0 crore") in txt
+    assert "Cost of debt" not in txt
+    assert feat(ctx, "val_cost_of_debt") == pytest.approx(80 / 650)
+
+
+def test_cost_of_debt_label_stays_when_there_are_borrowings(build, coc):
+    txt = reverse_valuation(build(LEASES)).finding
+    assert "Cost of debt" in txt and "Lease rate" not in txt

@@ -216,6 +216,106 @@ def _states_marked_as_fact(text: str, cited: list[dict]) -> str | None:
     return None
 
 
+# Comparison words in a kept point (owner's decision, 12 Dec 2026). Starting values, logged in DECISIONS.md.
+CLOSE_TOL = 0.10  # "close to": within 10% of the larger figure
+HALF = 0.50  # "most of" / "more than half": smaller / larger > 50%; "less than half": < 50%
+NOT_CHECKED = "(comparison not checked by code)"
+_NX = r"(?![-\w])"  # not "lower-margin", "near-term"
+COMPARE = [  # (kind, pattern); the half-words first, so "more than half" is not read as "more than"
+    ("most", re.compile(r"\b(most of|majority|more than half)\b", re.I)),
+    ("less_half", re.compile(r"\bless than half\b", re.I)),
+    ("close", re.compile(r"\b(close to|near|about the same as)" + _NX, re.I)),
+    ("above", re.compile(r"\b(above|higher|more than|exceeds?|exceeding|greater)" + _NX, re.I)),
+    ("below", re.compile(r"\b(below|lower|less than)" + _NX, re.I)),
+]
+
+
+@dataclass
+class Comparison:
+    word: str
+    kind: str
+    a: tuple | None = None  # (number, unit) in the order the figures appear in the text
+    b: tuple | None = None
+    holds: bool | None = None  # None: not checked by code
+    why: str = ""
+
+
+NEGATED = re.compile(r"(\b(not|no|never|nor)\s+(\w+\s+)?|n['’]t\s+(\w+\s+)?)$", re.I)  # "not above", "isn't really near"
+
+
+def _compare_words(clause: str) -> list[tuple[str, str, bool]]:
+    """(kind, word, negated) per comparison word; a negated word is never judged (red team, 12 Dec 2026)."""
+    found, taken = [], []
+    for kind, rx in COMPARE:
+        for m in rx.finditer(clause):
+            if any(m.start() < e and s < m.end() for s, e in taken):
+                continue
+            taken.append((m.start(), m.end()))
+            found.append((kind, m.group(0), bool(NEGATED.search(clause[:m.start()]))))
+    return found
+
+
+def _figures(clause: str, cited: list[dict]) -> list[tuple[float, str]]:
+    """Numbers in the clause, in order, that a cited fact prints in its value (dates left out)."""
+    printed: dict[tuple[str, str], set[str]] = {}
+    for f in cited:
+        for n, sg, u in _tokens(f.get("value", "")):
+            printed.setdefault((n, u), set()).add(sg)
+    out = []
+    for n, sign, unit in _tokens(clause):
+        signs = printed.get((n, unit)) or printed.get((n, ""))
+        if "-" in n[1:] or not signs:
+            continue
+        if not sign and signs == {"-"}:
+            sign = "-"  # "a loss of Rs 500 crore" citing "Rs -500 crore": the fact's sign counts
+        v = float(n) * (-1 if sign == "-" else 1)
+        if (v, unit) not in out:
+            out.append((v, unit))
+    return out
+
+
+def _holds(kind: str, a: float, b: float) -> tuple[bool | None, str]:
+    if kind == "above":
+        return a > b, "first > second"
+    if kind == "below":
+        return a < b, "first < second"
+    big = max(abs(a), abs(b))
+    if kind == "close":
+        return (abs(a - b) <= CLOSE_TOL * big if big else True), f"within {CLOSE_TOL:.0%} of the larger"
+    if a <= 0 or b <= 0:
+        return None, "a part of a whole needs two positive amounts"
+    share = min(a, b) / max(a, b)
+    if kind == "most":
+        return share > HALF, f"smaller / larger > {HALF:.0%}"
+    return share < HALF, f"smaller / larger < {HALF:.0%}"
+
+
+def comparisons(text: str, cited: list[dict]) -> list[Comparison]:
+    """Each comparison word in the point, judged on the two figures of its clause (else of the whole point) when they
+    are two cited figures with the same unit. "most of" / "more than half" / "less than half" only on two crore amounts
+    (a part of a whole such as payout and free cash flow); anything else is not checked by code."""
+    out = []
+    whole = _figures(text, cited)
+    for clause in [c for c in CLAUSE.split(text) if c and c.strip()]:
+        for kind, word, negated in _compare_words(clause):
+            figs = _figures(clause, cited)
+            figs = figs if len(figs) == 2 else whole
+            c = Comparison(word, kind)
+            if negated:
+                c.why = "negated ('not', 'no', 'never' before the word)"
+            elif len(figs) != 2:
+                c.why = f"{len(figs)} cited figure(s), not a pair"
+            elif figs[0][1] != figs[1][1]:
+                c.a, c.b, c.why = figs[0], figs[1], "units differ"
+            elif kind in ("most", "less_half") and figs[0][1] != "crore":
+                c.a, c.b, c.why = figs[0], figs[1], "not two crore amounts (a part of a whole)"
+            else:
+                c.a, c.b = figs
+                c.holds, c.why = _holds(kind, figs[0][0], figs[1][0])
+            out.append(c)
+    return out
+
+
 def check_point(pt: dict, rv: Reviewer, facts: dict[str, dict], labels: set[str], banned) -> str | None:
     """None when the point passes every check, else the reason it is dropped."""
     text = str(pt.get("text") or "").strip()
@@ -240,6 +340,8 @@ def check_point(pt: dict, rv: Reviewer, facts: dict[str, dict], labels: set[str]
     why = _states_marked_as_fact(text, cited)
     if why:
         return why
+    if any(c.holds is False for c in comparisons(text, cited)):
+        return "comparison does not hold"
     if rv.watch:
         w = str(pt.get("watch") or "").strip().lower()
         if not w:
@@ -267,8 +369,10 @@ def check_part(rv: Reviewer, points, by_id: dict, labels: set[str]) -> "Part":
         if why:
             part.dropped.append((str(pt.get("text") or "")[:300], why))
         else:
+            cs = comparisons(pt["text"].strip(), [by_id[str(i)] for i in pt["fact_ids"]])
             part.kept.append({"text": pt["text"].strip(), "labels": [by_id[str(i)]["label"] for i in pt["fact_ids"]],
-                              "watch": pt.get("watch")})
+                              "watch": pt.get("watch"), "compare": cs,
+                              "unchecked": any(c.holds is None for c in cs)})
     return part
 
 
@@ -355,7 +459,9 @@ def report_counts(symbol: str, ca: CaseAgainst, say=print) -> None:
             if p.cut_off:
                 say(f"[{symbol}] {p.title}: the cut-off reply, as it came:\n{p.cut_off}")
             continue
-        say(f"[{symbol}] {p.title}: {p.written} written, {len(p.kept)} kept, {len(p.dropped)} dropped")
+        marked = sum(bool(k.get("unchecked")) for k in p.kept)
+        say(f"[{symbol}] {p.title}: {p.written} written, {len(p.kept)} kept ({marked} marked {NOT_CHECKED}), "
+            f"{len(p.dropped)} dropped")
         for text, why in p.dropped:
             say(f"[{symbol}]   dropped ({why}): {text}")
 
@@ -373,7 +479,8 @@ def lines(ca: CaseAgainst | None) -> list[str]:
         out.append(f"{p.title}: {p.written} written, {len(p.kept)} kept, {len(p.dropped)} dropped." +
                    (" None found." if p.key == "contradiction" and not p.kept else ""))
         for k in p.kept:
-            out.append(f"- {k['text']} [facts: {'; '.join(k['labels'])}]" +
+            out.append(f"- {k['text']}" + (f" {NOT_CHECKED}" if k.get("unchecked") else "") +
+                       f" [facts: {'; '.join(k['labels'])}]" +
                        (f" Watch: {k['watch']}." if k.get("watch") else ""))
         for _, why in p.dropped:  # the dropped text itself is not printed on the page (it failed a check)
             out.append(f"- dropped: {why}")

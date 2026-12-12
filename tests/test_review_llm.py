@@ -93,7 +93,7 @@ def test_run_keeps_clean_points_drops_the_rest_and_counts_them(page, capsys):
     assert len(parts["contradiction"].kept) == 1
     assert len(parts["premortem"].kept) == 5 and parts["premortem"].dropped == [(good["text"], "over the limit of 5 points")]
     out = capsys.readouterr().out
-    assert "Bear advocate: 3 written, 2 kept, 1 dropped" in out and "dropped (number 25% is not printed" in out
+    assert "Bear advocate: 3 written, 2 kept (2 marked (comparison not checked by code)), 1 dropped" in out and "dropped (number 25% is not printed" in out
     md = to_markdown(page.__class__(**{**page.__dict__, "case_against": ca}))
     assert re.search(r"## \d+\. " + re.escape(TITLE), md)
     assert "Bear advocate: 3 written, 2 kept, 1 dropped." in md and "- dropped: number 25% is not printed" in md
@@ -294,3 +294,86 @@ def test_clauses_do_not_split_on_decimals_and_note_topics_need_every_word(page):
             "basis": ""}
     assert check_point({"text": "The top two segments are 54.4% of revenue.", "fact_ids": ["Z6"]}, BEAR,
                        {**facts, "Z6": top2}, labels, BANNED) is None
+
+
+# ---------------------------------------------------------------- comparison words (owner's decision, 12 Dec 2026)
+
+from smt.review_llm import NOT_CHECKED, comparisons  # noqa: E402
+
+PE = {"id": "F1", "kind": "figure", "label": "P/E", "value": "30.0x", "basis": ""}
+PE_HIST = {"id": "F2", "kind": "figure", "label": "P/E, 5-year median", "value": "20.0x", "basis": ""}
+PAY = {"id": "F3", "kind": "figure", "label": "Dividends and buybacks", "value": "Rs 80 crore", "basis": ""}
+FCF = {"id": "F4", "kind": "figure", "label": "Free cash flow", "value": "Rs 100 crore", "basis": ""}
+FCF2 = {"id": "F5", "kind": "figure", "label": "Free cash flow, a year ago", "value": "Rs 300 crore", "basis": ""}
+MARGIN = {"id": "F6", "kind": "figure", "label": "EBIT margin", "value": "25.0%", "basis": ""}
+ROIC = {"id": "F7", "kind": "figure", "label": "ROIC", "value": "26.0%", "basis": ""}
+
+
+def verdict(text, cited):
+    cs = comparisons(text, cited)
+    assert len(cs) == 1, cs
+    return cs[0].holds
+
+
+@pytest.mark.parametrize("text,cited,want", [
+    ("P/E of 30.0x is above the median of 20.0x.", [PE, PE_HIST], True),
+    ("P/E of 30.0x is higher than 20.0x.", [PE, PE_HIST], True),
+    ("P/E of 20.0x exceeds 30.0x.", [PE, PE_HIST], False),
+    ("P/E of 20.0x is greater than 30.0x.", [PE, PE_HIST], False),
+    ("P/E of 30.0x is more than 20.0x.", [PE, PE_HIST], True),
+    ("P/E of 20.0x is below 30.0x.", [PE, PE_HIST], True),
+    ("P/E of 30.0x is lower than 20.0x.", [PE, PE_HIST], False),
+    ("P/E of 30.0x is less than 20.0x.", [PE, PE_HIST], False),
+    ("EBIT margin 25.0% is close to ROIC 26.0%.", [MARGIN, ROIC], True),
+    ("P/E of 30.0x is near 20.0x.", [PE, PE_HIST], False),
+    ("P/E of 30.0x is about the same as 20.0x.", [PE, PE_HIST], False),
+    ("Payouts of Rs 80 crore took most of free cash flow of Rs 100 crore.", [PAY, FCF], True),
+    ("Payouts of Rs 80 crore were the majority of Rs 300 crore.", [PAY, FCF2], False),
+    ("Payouts of Rs 80 crore were more than half of Rs 100 crore.", [PAY, FCF], True),
+    ("Payouts of Rs 80 crore were less than half of Rs 100 crore.", [PAY, FCF], False),
+    ("Payouts of Rs 80 crore were less than half of Rs 300 crore.", [PAY, FCF2], True),
+])
+def test_each_comparison_word_true_and_false(text, cited, want):
+    assert verdict(text, cited) is want
+
+
+@pytest.mark.parametrize("text,cited", [
+    ("P/E of 30.0x is above its history.", [PE]),  # one number
+    ("P/E of 30.0x is above an EBIT margin of 25.0%.", [PE, MARGIN]),  # units differ
+    ("EBIT margin 25.0% is most of ROIC 26.0%.", [MARGIN, ROIC]),  # not two amounts (part of a whole)
+    ("Rs 80 crore is close to Rs 100 crore and above Rs 300 crore at P/E 30.0x.", [PAY, FCF, FCF2, PE]),  # no pair
+    ("P/E of 30.0x is not above 20.0x.", [PE, PE_HIST]),  # negated
+    ("P/E of 30.0x is no higher than 20.0x.", [PE, PE_HIST]),
+    ("P/E of 20.0x is not near 30.0x.", [PE, PE_HIST]),
+    ("P/E of 20.0x isn't really above 30.0x.", [PE, PE_HIST]),
+])
+def test_comparison_not_checkable_is_kept_and_marked(text, cited):
+    cs = comparisons(text, cited)
+    assert cs and all(c.holds is None for c in cs)
+
+
+def test_no_comparison_word_no_check():
+    assert comparisons("P/E is 30.0x; the median is 20.0x.", [PE, PE_HIST]) == []
+    assert comparisons("a lower-margin mix and near-term risk at 30.0x", [PE]) == []
+
+
+def test_false_comparison_drops_and_unchecked_one_is_marked_on_the_page(tmp_path):
+    from smt.review_llm import REVIEWERS, check_part, lines, CaseAgainst
+
+    rv = next(r for r in REVIEWERS if r.key == "bear")
+    by_id = {f["id"]: f for f in (PE, PE_HIST, PAY, FCF)}
+    pts = [{"text": "P/E of 20.0x is above the median of 30.0x.", "fact_ids": ["F1", "F2"]},
+           {"text": "P/E of 30.0x is above its own history.", "fact_ids": ["F1"]},
+           {"text": "P/E of 30.0x is above the median of 20.0x.", "fact_ids": ["F1", "F2"]}]
+    part = check_part(rv, pts, by_id, {"p/e"})
+    assert [w for _, w in part.dropped] == ["comparison does not hold"]
+    assert [k["unchecked"] for k in part.kept] == [True, False]
+    ca = CaseAgainst("run", digest="0" * 64, parts=[part])
+    page = "\n".join(lines(ca))
+    assert f"P/E of 30.0x is above its own history. {NOT_CHECKED} [facts:" in page
+    assert "above the median of 20.0x. [facts:" in page and "- dropped: comparison does not hold" in page
+
+
+def test_the_fact_sign_counts_when_the_text_has_none():
+    loss = {"id": "F8", "kind": "figure", "label": "Free cash flow", "value": "Rs -500 crore", "basis": ""}
+    assert verdict("A cash outflow of Rs 500 crore is below payouts of Rs 80 crore.", [loss, PAY]) is True
