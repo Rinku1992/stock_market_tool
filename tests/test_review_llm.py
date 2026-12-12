@@ -366,14 +366,21 @@ def test_false_comparison_drops_and_unchecked_one_is_marked_on_the_page(tmp_path
            {"text": "P/E of 30.0x is above its own history.", "fact_ids": ["F1"]},
            {"text": "P/E of 30.0x is above the median of 20.0x.", "fact_ids": ["F1", "F2"]}]
     part = check_part(rv, pts, by_id, {"p/e"})
-    assert [w for _, w in part.dropped] == ["comparison does not hold"]
+    assert [w for _, w in part.dropped] == ["comparison is false"]
     assert [k["unchecked"] for k in part.kept] == [True, False]
     ca = CaseAgainst("run", digest="0" * 64, parts=[part])
     page = "\n".join(lines(ca))
     assert f"P/E of 30.0x is above its own history. {NOT_CHECKED} [facts:" in page
-    assert "above the median of 20.0x. [facts:" in page and "- dropped: comparison does not hold" in page
+    assert "above the median of 20.0x. [facts:" in page and "- dropped: comparison is false" in page
 
 
 def test_the_fact_sign_counts_when_the_text_has_none():
     loss = {"id": "F8", "kind": "figure", "label": "Free cash flow", "value": "Rs -500 crore", "basis": ""}
     assert verdict("A cash outflow of Rs 500 crore is below payouts of Rs 80 crore.", [loss, PAY]) is True
+
+
+def test_the_comparison_drop_reason_has_no_call_word():
+    from smt.report import BANNED
+    from smt.review_llm import CALL
+
+    assert not CALL.search("comparison is false") and not BANNED.search("comparison is false")

@@ -1,0 +1,20 @@
+{
+  "note": "Shareholding pattern XBRL (SEBI LODR Reg 31): which element holds what, and which category members make up each group. Written 12 Dec 2026 from the expected names of the exchange shareholding-pattern taxonomy, NOT VERIFIED ON A REAL FILING (no file was available: bseindia.com gave no readable robots.txt or terms, nseindia.com is hand-download only). `python -m smt.ownership_cli elements FILE` prints every element and member name of a real file; set the names from it and set verified_on_real_filing to the file and date. Until then `add` stores nothing. Each group is the SUM of its listed members, so list leaf members or one subtotal, never both (the 100% check catches double counting). Within one member, the elements are tried in the listed order and the first filed one is used (never added up).",
+  "verified_on_real_filing": false,
+  "elements": {
+    "shares": ["NumberOfFullyPaidUpEquitySharesHeld", "TotalNumberOfSharesHeld"],
+    "pct": ["ShareholdingAsAPercentageOfTotalNumberOfShares"],
+    "pledged": ["NumberOfSharesPledgedOrOtherwiseEncumbered", "NumberOfEncumberedShares"]
+  },
+  "members": {
+    "promoter": ["ShareholdingOfPromoterAndPromoterGroupMember"],
+    "fpi": ["ForeignPortfolioInvestorCategoryOneMember", "ForeignPortfolioInvestorCategoryTwoMember"],
+    "mf": ["MutualFundsOrUTIMember"],
+    "other_dii": ["BanksMember", "InsuranceCompaniesMember", "ProvidentFundsOrPensionFundsMember",
+                  "AlternativeInvestmentFundsMember", "OtherFinancialInstitutionsMember", "OtherDomesticInstitutionsMember"],
+    "retail_other": ["NonInstitutionsMember", "CentralGovernmentOrStateGovernmentOrPresidentOfIndiaMember",
+                     "ForeignDirectInvestmentMember", "OtherForeignInstitutionsMember",
+                     "NonPromoterNonPublicShareholdingMember"],
+    "total": ["ShareholdingPatternTotalMember", ""]
+  }
+}

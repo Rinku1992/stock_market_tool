@@ -54,7 +54,10 @@ ACTION_TYPES = frozenset({"split", "bonus", "dividend", "buyback", "rights", "de
 # Q quarter, H half year to date, N nine months to date, A full year, I balance-sheet date (an instant)
 PERIOD_TYPES = frozenset({"Q", "H", "N", "A", "I"})
 STATEMENTS = frozenset({"pl", "bs", "cf"})
-HOLDER_CATEGORIES = frozenset({"promoter", "fii", "dii", "public", "other"})
+# v2 (12 Dec 2026): the shareholding pattern's groups (SEBI LODR Reg 31). promoter = promoter and promoter group;
+# fpi = foreign portfolio investors; mf = mutual funds; other_dii = other domestic institutions (banks, insurance,
+# others); retail_other = everyone else (individuals, bodies corporate, non-promoter non-public, ...); total = all shares
+HOLDER_CATEGORIES = frozenset({"promoter", "fpi", "mf", "other_dii", "retail_other", "total"})
 DOC_TYPES = frozenset(
     {"annual_report", "quarterly_result", "concall_transcript", "investor_presentation", "rating_note", "announcement", "other"}
 )
@@ -133,13 +136,19 @@ FINANCIALS = Dataset(
 
 SHAREHOLDING = Dataset(
     name="shareholding",
-    version=1,
+    version=2,  # v2 (12 Dec 2026): share counts, the filing's own %, pledged shares and the quarter's sum check; no
+    # v1 rows were ever stored
     fields=(
         _f("instrument_id", pa.string()),
-        _f("period_end", pa.date32()),
+        _f("period_end", pa.date32()),  # the quarter end of the pattern
         _f("holder_category", pa.string()),
-        _f("pct", pa.float64()),  # 0-100, share of total equity
-        _f("pledged_pct", pa.float64(), required=False),  # 0-100, share of this holder's stake
+        _f("shares", pa.float64()),  # number of shares held by the group (total: all shares)
+        _f("pct", pa.float64()),  # 0-100, shares / total shares x 100, computed by code
+        _f("filed_pct", pa.float64(), required=False),  # the filing's own % for the group, as filed (not used)
+        _f("pledged_shares", pa.float64(), required=False),  # promoter row only: pledged or otherwise encumbered
+        _f("quarter_ok", pa.bool_()),  # the groups add up to 100% +/- 0.1 point; else the quarter is not used
+        _f("check_note", pa.string(), required=False),  # the sum check, either way
+        _f("doc_id", pa.string()),  # sha256 of the filed XBRL file
     ),
     key=("instrument_id", "period_end", "holder_category", "published_at"),
     partition_by="period_end",

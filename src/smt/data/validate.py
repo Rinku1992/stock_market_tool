@@ -69,9 +69,15 @@ def _check_prices(t: pa.Table) -> None:
 
 
 def _check_pct(t: pa.Table) -> None:
-    for c in ("pct", "pledged_pct"):
-        if not _all(pc.and_(pc.greater_equal(t[c], 0), pc.less_equal(t[c], 100))):
-            raise ContractError(f"shareholding: '{c}' must be between 0 and 100")
+    """shareholding v2: a group's % of total shares stays within 0 to 100; share counts are not negative; pledged
+    shares are not more than the group's shares."""
+    if not _all(pc.and_(pc.greater_equal(t["pct"], 0), pc.less_equal(t["pct"], 100))):
+        raise ContractError("shareholding: 'pct' must be between 0 and 100")
+    if not _all(pc.greater_equal(t["shares"], 0)):
+        raise ContractError("shareholding: 'shares' must not be negative")
+    pl = t["pledged_shares"]
+    if not _all(pc.or_(pc.is_null(pl), pc.and_(pc.greater_equal(pl, 0), pc.less_equal(pl, t["shares"])))):
+        raise ContractError("shareholding: 'pledged_shares' must be between 0 and the group's shares")
 
 
 _CHECKS = {"prices_daily": _check_prices, "shareholding": _check_pct}

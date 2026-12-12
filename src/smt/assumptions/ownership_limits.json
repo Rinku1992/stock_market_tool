@@ -1,0 +1,10 @@
+{
+  "version": "2026-12-12",
+  "note": "Starting values for the ownership Check lines (owner's task, 12 Dec 2026). Facts, not signals: no weight.",
+  "limits": {
+    "pledge_share_max": 0.10,
+    "pledge_rise_quarter_points": 0.05,
+    "promoter_fall_year_points": 0.02,
+    "share_jump": 0.20
+  }
+}
