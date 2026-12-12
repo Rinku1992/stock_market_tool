@@ -1,4 +1,29 @@
 {
   "note": "Site register (owner's decision, 1 Dec 2026). One entry per site (host) that code may read: terms_url, robots_url, allowed (yes or no), what_was_read (what the terms and robots.txt say about automated access), checked_on (YYYY-MM-DD), checked_by. Re-check every 90 days. Every web fetch needs an entry here, official sites (NSE, BSE, company sites, rating agencies) included (owner's decision, 7 Dec 2026). The only exemptions: paid licensed APIs (Kite) and files the owner downloads by hand. nseindia.com stays hand-download only. Shipped empty: no site may be fetched yet.",
-  "sites": {}
+  "sites": {
+    "www.tcs.com": {
+      "terms_url": "https://www.tcs.com/terms-of-use",
+      "robots_url": "https://www.tcs.com/robots.txt",
+      "allowed": "no",
+      "what_was_read": "robots.txt itself returned HTTP 403 'Access Denied' (Akamai edge) to our honest User-Agent on 2026-12-12, so neither robots.txt nor the terms could be read; a block: stop, never get around it. Transcripts are downloaded by the owner by hand.",
+      "checked_on": "2026-12-12",
+      "checked_by": "Claude (say-do task), one request"
+    },
+    "www.titancompany.in": {
+      "terms_url": "https://www.titancompany.in/terms-%26-condtions",
+      "robots_url": "https://www.titancompany.in/robots.txt",
+      "allowed": "no",
+      "what_was_read": "robots.txt (HTTP 200) allows everything except admin, search, user and core paths. The Terms of Use forbid automated access: 'You agree, further, not to use or attempt to use any engine, software, tool, agent or other device or mechanism (including, without limitation, browsers, spiders, robots, avatars or intelligent agents) to navigate or search this site other than ... generally available third party web browsers'. Content is for personal and non-commercial use. Terms forbid it: no automated fetch; the owner downloads by hand.",
+      "checked_on": "2026-12-12",
+      "checked_by": "Claude (say-do task), five requests 5 seconds apart"
+    },
+    "www.mahindrafinance.com": {
+      "terms_url": "https://www.mahindrafinance.com/terms-of-use",
+      "robots_url": "https://www.mahindrafinance.com/robots.txt",
+      "allowed": "no",
+      "what_was_read": "robots.txt (HTTP 200): 'User-agent: * Allow: /' with two PDFs and /cgi-bin/ disallowed. Every other page (home page, terms-of-use, terms-and-conditions, disclaimer) returned HTTP 403 with a Cloudflare 'Attention Required!' challenge to our honest User-Agent, so the terms could not be read. A block: stop, never get around it; the owner downloads by hand.",
+      "checked_on": "2026-12-12",
+      "checked_by": "Claude (say-do task), five requests 5 seconds apart"
+    }
+  }
 }

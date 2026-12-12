@@ -1552,3 +1552,106 @@ Newest at the bottom. One entry per choice, with the reason.
 - **Pages rebuilt from the cache with the stricter checks (0 tokens).** Kept / written: TCS bear 3/6, contradictions
   2/3, pre-mortem 3/5 (8 of 16); TITAN bear 6/6, contradictions 3/5, pre-mortem 4/5 (13 of 16). New drops are number
   words ("six segments", "halve the value", "more than half").
+
+## 12 Dec 2026: management say-do, part 1 (promises from earnings call transcripts)
+
+- **Open item (owner's decision, 12 Dec 2026): no git history rewrite now.** The four report pages committed by mistake
+  under `$S/` (commit 10bed85, removed in 2c4f01c) stay in the git history. They hold page text only (no key, token or
+  personal data). A guard test now fails if `git ls-files` lists any path with a `reports/` or `data/` folder at any
+  depth, or any `.pdf` (skipped when not a git checkout). The code package `src/smt/data/` (Python files) is the one
+  allowed `data/` folder: it is code, not data.
+- **Source.** Earnings call transcripts: SEBI LODR regulation 46(2)(oa) has each listed company put the transcript on
+  its website within five working days of the call and keep it there. Robots.txt and terms read on 12 Dec 2026, honest
+  client name, at least 5 seconds between requests (11 requests in all):
+  - www.tcs.com: robots.txt itself returned HTTP 403 "Access Denied" (Akamai). A block: stopped.
+  - www.titancompany.in: robots.txt allows the investor pages, but the Terms of Use forbid "spiders, robots ... to
+    navigate or search this site other than ... generally available third party web browsers". Terms forbid it: stopped.
+  - www.mahindrafinance.com: robots.txt allows all; every other page returned HTTP 403 with a Cloudflare "Attention
+    Required!" challenge. A block: stopped.
+  All three are in the site register with allowed = "no", so `site_guard.before_fetch` refuses them. No fetch code was
+  written (no site allows it); transcripts come from the owner's downloads (`python -m smt.say_do_cli add`). Never
+  nseindia.com.
+- **Files for the owner to download by hand** (PDF, from each company's investor page, into `data/transcripts/`,
+  ignored by git). Call dates below are the results filing dates in our lake; the call is usually that day or the next
+  (not verified: use the date printed on the transcript):
+  - TCS (www.tcs.com, investor relations, quarterly results): Q3 FY26 call around 12 Jan 2026; Q4 FY26 around 9 Apr
+    2026; Q1 FY27 around 9 Jul 2026; Q2 FY27 around 8 Oct 2026.
+  - M&MFIN (www.mahindrafinance.com, investor relations): Q3 FY26 around 28 Jan 2026; Q4 FY26 around 24 Apr 2026;
+    Q1 FY27 around 21 Jul 2026; Q2 FY27 around 21 Oct 2026.
+  - TITAN (www.titancompany.in/investors/investor-relations/quarterly-results): its results were filed on 10 Feb,
+    8 May, 7 Aug and 5 Nov 2026, so no call fell in Jan, Apr, Jul or Oct 2026. The four calls for the same quarters
+    (Q3 FY26 to Q2 FY27) are listed for the owner to confirm.
+- **Storage.** Dataset `documents` v2 (nullable event_date, fetched_on, fetched_by; no v1 rows existed): one row per
+  transcript, doc_id = sha256, the PDF bytes in the lake's raw layer, URL as given by the owner, call date, fetch date.
+  `published_at` = the call date's market close, so as-of = call date (owner's rule). New dataset `promises` (one row
+  per promise, verified flag and the failed check, raw payload with the transcript text and the LLM answer so the checks
+  re-run offline).
+- **Pre-filter (code, no LLM).** Speaker turns from "Name:" at the start of a line (up to six words, no digits, not a
+  label such as Note or Disclaimer); sentences split at . ? ! before a capital or a quote mark (not inside decimals).
+  Kept: sentences with a cue (expect, guide/guidance, target, aim, outlook, will, plan, next year / fiscal / quarter,
+  FY27 to FY39, by <year>, range, band, between <n>, "x to y%") plus one sentence either side, as "[n] Speaker:
+  sentence", "..." for gaps. `plan` prints characters kept against the total per transcript.
+- **Extraction (LLM).** One call per transcript, claude-sonnet-5-5 with thinking {"type": "between_tools"} (as the
+  reviewers), 4,000 output tokens, through llm.py's guard (cache key includes the thinking setting). A reply cut off at
+  max_tokens is a failed call: nothing stored, never cached, no retry. The LLM returns quote, speaker, metric (from a
+  fixed list of 18), metric as said, kind (band / at_least / at_most / about), low, high, unit, period as said, basis as
+  said. At most 30 promises per call.
+- **Code checks per promise (a failure is stored verified = false with the reason, never used):** the quote is in the
+  transcript text word for word, whitespace aside; it sits inside one speaker's turn and that is the speaker named; not
+  the moderator; not a speaker whose turns mostly hold a question mark (a participant; a rough rule); metric and kind
+  from the lists; a band needs low < high; at_least / at_most need a matching word in the quote ("at least", "more
+  than", "up to", "within", ...); about needs one figure; every number in the figures, period, basis, unit and metric as
+  said is a number in the quote; the same quote twice is dropped.
+- **Matching (code only).** Period read from the words said: FY27 / FY2027 / FY2026-27 (year to 31 March), Q3 FY27,
+  H1 FY27, this year / this fiscal (the call's fiscal year), next year, this / next quarter; anything else (medium term,
+  H2, a calendar year) is not checked. Status:
+  - not checked: the metric is not loaded (store count, AUM, disbursement, credit cost, NPA, NIM, deal wins, headcount,
+    attrition, other), the basis is not the page's (standalone when consolidated is used; constant currency), a segment
+    that does not match one loaded segment, a unit that cannot be compared, an operating margin for a lender, or a
+    period whose figures are not loaded (the reason is printed);
+  - not due yet: the period has not ended, or its results are not filed as of today while the filing window is open
+    (SEBI LODR regulation 33: 45 days after a quarter, 60 after the year; 60 used);
+  - met / missed: the filed figure, rounded as the page rounds (one decimal for %, whole crore), inside the band (ends
+    included), at or above an at_least figure, at or below an at_most figure, or equal to an "about" figure at its
+    decimals.
+  Formulas (printed with each result): revenue growth = revenue from operations / the same period a year before - 1;
+  EBIT margin = (profit before exceptional items and tax + finance costs - other income) / revenue from operations (the
+  page's EBIT); EBITDA margin adds depreciation; net profit growth; segment margin = segment result / segment revenue
+  (reconciled filings only); capex = PPE + intangibles from the cash flow (half years and years only). As-of rule: the
+  figures come from the lake as known on the page date, so a result filed later is not used (tested).
+- **Page.** "Management say-do" block (last of Key numbers): promises by status, the score met / (met + missed) only when
+  met + missed >= 3 (else "too few checkable promises"), one row per promise (call date, speaker, quote cut to 25 words
+  in curly quotes, claim, result with formula, status) and the label "Promises are management's words; results are
+  filed figures". Feature md_promises_met_share only when n >= 3; no weight. Without transcripts the block says not
+  available with the reason, and the review lists say_do as "not computed" (it computed nothing), never a fail.
+- **Dry run and real run: not done.** No transcript is stored (all three sites refuse automated access), so the plan
+  prints a total of 0 tokens and no LLM call was made. 0 tokens spent on this task. When the owner's files are added:
+  `python -m smt.say_do_cli plan` (estimate per transcript at 2.5 characters a token + 4,000 output; limit 60,000; the
+  oldest calls are dropped first when over, and named), then `extract` (estimate against actual printed per call), then
+  `show SYMBOL` for the hand check (every kept promise with quote, metric, figure, period, status, the result and its
+  source row; every dropped promise with its reason).
+- **Known limits.** Most lender promises (AUM, disbursements, credit cost, GS3, NIM) and IT promises (constant currency,
+  deal wins) cannot be checked yet: they show "not checked". FY25 results are not loaded, so FY26 full-year growth
+  promises are "not checked" until they are. The participant rule is rough (question marks). PDF text extraction can
+  break a sentence across a page header; such a quote fails the check and is dropped, never repaired.
+- **Red team (12 Dec 2026): two BLOCK and seven RISK items; all fixed except the rough participant rule.**
+  1. BLOCK, fixed: the quote check removed all whitespace, so "1 5%" matched "15%" and gave the figures 1 to 5. Whitespace
+     runs now count as one space (never removed). Test.
+  2. BLOCK, fixed: capex read missing intangibles as zero. Now "not checked: capex on intangible assets not filed"
+     (a filed zero is still read as zero). Test.
+  3. RISK, fixed: cue words were loose ("cap..." matched capex; "over", "above", "plus", "+" anywhere). The short words
+     (above, over, plus, +, below, under) now count only right before a number; "capped at" and "a ceiling of" replace
+     "cap...". Test.
+  4. RISK, fixed: a fall could be read as growth. A growth promise whose quote speaks of a fall (decline, fall, drop,
+     contract, de-grow, negative, shrink, lower by, down by) is dropped: the sign is not checked by code. Test.
+  5. RISK, fixed: a past result listed as a promise was matched and came out met. A period that ended on or before the
+     call is "not checked: a past result, not a promise". Test.
+  6. RISK, fixed: "FY27 Q3", "3QFY27" now read as quarters; "FY27-30", "FY27-FY30", "FY27 to FY28" are spans of
+     years: not checked; "FY2026-27" stays one year. Tests.
+  7. RISK, fixed: "about" used round-half-to-even. Now half up (24.5 is about 25; 25.5 is not). Test.
+  8. RISK, fixed: period, basis and unit are printed outside quote marks, so a banned word there could stop the page
+     being written. Such a promise is dropped at the check. Test.
+  9. RISK, partly fixed: the participant rule now counts a speaker as a participant when at least half of the
+     speaker's turns hold a question mark (one question and one "Thank you." is a participant). Still rough: a line
+     starting "Just to confirm:" can read as a new speaker. Left as an open item; the owner's hand check (`show`) is
+     the backstop before any score is trusted.

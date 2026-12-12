@@ -38,7 +38,9 @@ def report(aid, finding="Some fact.", evidence=(), direction=None):
 def test_clean_run_all_pass_no_veto(tmp_path, coc):
     state, _, _ = clean_run(tmp_path)
     rv = state["review"]
-    assert [c for c in rv.audit + rv.checks if c.status != "pass"] == []
+    # say_do has no transcripts in this run: listed as not computed (it computed nothing), never a fail
+    assert [c.name for c in rv.audit + rv.checks if c.status != "pass"] == ["evidence: say_do"]
+    assert next(c for c in rv.audit + rv.checks if c.name == "evidence: say_do").status == "not computed"
     names = {c.name for c in rv.checks}
     assert {"market value", "12-month reported profit", "P/E", "P/B", "ROE", "12-month revenue", "EBIT", "borrowings",
             "cash, bank balances and current investments", "EV before leases"} <= names

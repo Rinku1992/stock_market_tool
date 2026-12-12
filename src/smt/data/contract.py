@@ -175,18 +175,54 @@ HOLDINGS = Dataset(
 
 DOCUMENTS = Dataset(
     name="documents",
-    version=1,
+    version=2,  # v2 (12 Dec 2026): event_date, fetched_on, fetched_by (earnings call transcripts)
     fields=(
         _f("doc_id", pa.string()),  # sha256 of the file
         _f("instrument_id", pa.string()),
         _f("doc_type", pa.string()),
         _f("title", pa.string(), required=False),
         _f("url", pa.string(), required=False),
-        _f("file_path", pa.string()),  # path of the stored original, relative to the lake root
+        _f("file_path", pa.string()),  # where the original was read from; the bytes are kept in the lake's raw layer
         _f("mime", pa.string()),
+        _f("event_date", pa.date32(), required=False),  # v2: the day of the event (an earnings call: the call date)
+        _f("fetched_on", pa.date32(), required=False),  # v2: the day the file was obtained
+        _f("fetched_by", pa.string(), required=False),  # v2: "owner" (downloaded by hand) or "code" (site register)
     ),
     key=("doc_id",),
     enums=(("doc_type", DOC_TYPES),),
+    added_nullable=("event_date", "fetched_on", "fetched_by"),
+)
+
+# Management promises read from earnings call transcripts by the LLM (12 Dec 2026). One row per promise; code checks
+# every row (the quote is in the transcript word for word, whitespace aside; the speaker matches; every number in the
+# fields is in the quote) and only verified = true may be used. published_at = the call date's market close (as-of =
+# call date, owner's decision 12 Dec 2026). figure_low / figure_high as said (a band, or one side); kind says which.
+PROMISE_KINDS = frozenset({"band", "at_least", "at_most", "about"})
+PROMISES = Dataset(
+    name="promises",
+    version=1,
+    fields=(
+        _f("instrument_id", pa.string()),
+        _f("call_date", pa.date32()),
+        _f("doc_id", pa.string()),  # the transcript (documents.doc_id)
+        _f("entry_ref", pa.string()),  # promise number within the call, "p01", "p02", ...
+        _f("quote", pa.string()),  # exact words from the transcript
+        _f("speaker", pa.string(), required=False),
+        _f("metric", pa.string(), required=False),  # one of the code's metric names (smt.sources.transcripts.METRICS)
+        _f("metric_as_said", pa.string(), required=False),
+        _f("kind", pa.string(), required=False),
+        _f("figure_low", pa.float64(), required=False),
+        _f("figure_high", pa.float64(), required=False),
+        _f("unit", pa.string(), required=False),
+        _f("period_text", pa.string(), required=False),  # the period as said ("FY27", "next year", ...)
+        _f("basis", pa.string(), required=False),  # consolidated / standalone / a segment name, when said
+        _f("extractor", pa.string()),  # model id
+        _f("verified", pa.bool_()),
+        _f("check_note", pa.string(), required=False),  # why a row failed the checks
+    ),
+    key=("instrument_id", "call_date", "entry_ref", "published_at"),
+    partition_by="call_date",
+    enums=(("kind", PROMISE_KINDS),),
 )
 
 # Names of the reportable segments a results filing lists. Names only, no segment values.
@@ -340,5 +376,5 @@ THESES = Dataset(
 DATASETS: dict[str, Dataset] = {
     d.name: d
     for d in (INSTRUMENTS, PRICES_DAILY, CORPORATE_ACTIONS, FINANCIALS, SHAREHOLDING, INDEX_MEMBERS, HOLDINGS, DOCUMENTS, CALLS,
-              FILING_SEGMENTS, SEGMENT_VALUES, REPORT_FACTS, THESES)
+              FILING_SEGMENTS, SEGMENT_VALUES, REPORT_FACTS, THESES, PROMISES)
 }
