@@ -11,7 +11,7 @@ from test_report import page_for
 from smt.llm import FakeLLM
 from smt.report import BANNED, to_html, to_markdown
 from smt.review import case_against
-from smt.review_llm import (REVIEWERS, TITLE, check_point, compact_line, page_facts, payload, payload_json,
+from smt.review_llm import (MAX_TOKENS, REVIEWERS, TASK, THINKING_OFF, TITLE, check_point, compact_line, page_facts, payload, payload_json,
                             run_case_against)
 from smt.store import FeatureStore
 
@@ -30,6 +30,16 @@ def fact(page, label):
 
 def ans(*points):
     return json.dumps({"points": list(points)})
+
+
+def combined(bear=(), contra=(), pre=(), drop=None, bad=None):
+    """The one answer for the three reviewers; drop leaves a key out, bad replaces it with a malformed value."""
+    out = {"bear_advocate": list(bear), "contradictions": list(contra), "pre_mortem": list(pre)}
+    if drop:
+        out.pop(drop)
+    if bad:
+        out[bad] = "not a list"
+    return json.dumps(out)
 
 
 # ---------------------------------------------------------------- the code checks, one drop rule at a time
@@ -73,9 +83,9 @@ def test_run_keeps_clean_points_drops_the_rest_and_counts_them(page, capsys):
     bad = {"text": "Growth must reach 25% a year.", "fact_ids": [pe["id"]]}
     pair = {"text": f"Market value {mv['value']} against P/E {pe['value']}.", "fact_ids": [pe["id"], mv["id"]]}
     path = {**good, "watch": "P/E"}
-    llm = FakeLLM(FeatureStore(), responses={"review_bear": ans(good, bad, good), "review_contradiction": ans(pair),
-                                             "review_premortem": ans(path, path, path, path, path, path)})
+    llm = FakeLLM(FeatureStore(), responses={TASK: combined([good, bad, good], [pair], [path] * 6)})
     ca = run_case_against(page, llm)
+    assert llm.sent == 1  # one call per stock for the three reviewers
     parts = {p.key: p for p in ca.parts}
     assert (parts["bear"].written, len(parts["bear"].kept), len(parts["bear"].dropped)) == (3, 2, 1)
     assert parts["bear"].dropped[0][1] == "number 25 is not printed in a cited fact"
@@ -91,7 +101,7 @@ def test_run_keeps_clean_points_drops_the_rest_and_counts_them(page, capsys):
 
 
 def test_none_found_is_valid_for_the_contradiction_finder(page):
-    llm = FakeLLM(FeatureStore(), responses={"review_contradiction": ans()}, default=ans())
+    llm = FakeLLM(FeatureStore(), default=combined())
     ca = run_case_against(page, llm)
     contra = next(p for p in ca.parts if p.key == "contradiction")
     assert contra.written == 0 and contra.status == "run"
@@ -101,12 +111,12 @@ def test_none_found_is_valid_for_the_contradiction_finder(page):
 
 def test_cache_same_input_makes_no_second_call(page):
     store = FeatureStore()
-    llm = FakeLLM(store, default=ans())
+    llm = FakeLLM(store, default=combined())
     run_case_against(page, llm)
-    assert llm.sent == 3
-    llm2 = FakeLLM(store, default=ans())
+    assert llm.sent == 1
+    llm2 = FakeLLM(store, default=combined())
     a, b = run_case_against(page, llm2), run_case_against(page, llm2)
-    assert llm2.sent == 0 and llm2.cache_hits == 6 and a.digest == b.digest
+    assert llm2.sent == 0 and llm2.cache_hits == 2 and a.digest == b.digest
 
 
 def test_budget_guard_stops_a_run_over_the_limit(page):
@@ -117,12 +127,14 @@ def test_budget_guard_stops_a_run_over_the_limit(page):
 
 
 def test_a_reply_cut_off_at_the_limit_is_a_failed_call(page, capsys):
-    llm = FakeLLM(FeatureStore(), default='{"points": [{"text": "The P/E', output_tokens=5000)
+    store = FeatureStore()
+    llm = FakeLLM(store, default='{"bear_advocate": [{"text": "The P/E', output_tokens=5000)
     ca = run_case_against(page, llm)
     assert all(p.status == "not run" and not p.kept and "cut off at the" in p.why for p in ca.parts)
-    assert next(p for p in ca.parts if p.key == "bear").why.startswith("the reply was cut off at the 1,200-token limit")
-    assert '{"points": [{"text": "The P/E' in capsys.readouterr().out  # printed as it came
-    assert llm.sent == 3  # not retried
+    assert ca.why.startswith("the reply was cut off at the 4,000-token limit: a failed call, nothing kept, not cached")
+    assert '{"bear_advocate": [{"text": "The P/E' in capsys.readouterr().out  # printed as it came
+    assert llm.sent == 1  # not retried
+    assert run_case_against(page, FakeLLM(store, default=combined())).status == "run"  # not served from the cache
 
 
 def test_not_run_after_a_critical_check_failure(page):
@@ -134,9 +146,9 @@ def test_not_run_after_a_critical_check_failure(page):
 
 
 def test_page_block_in_all_three_states(page):
-    llm = FakeLLM(FeatureStore(), default=ans())
+    llm = FakeLLM(FeatureStore(), default=combined())
     states = {"not asked": None, "veto": run_case_against(page, llm, ["re-check: fail"]),
-              "run": run_case_against(page, FakeLLM(FeatureStore(), default=ans()))}
+              "run": run_case_against(page, FakeLLM(FeatureStore(), default=combined()))}
     for name, ca in states.items():
         p = page.__class__(**{**page.__dict__, "case_against": ca})
         md, ht = to_markdown(p), to_html(p)
@@ -168,3 +180,31 @@ def test_reviewers_add_no_feature(page):
     before = store._con.execute("select count(*) from features").fetchone()[0]
     run_case_against(page, FakeLLM(store, default=ans()))
     assert store._con.execute("select count(*) from features").fetchone()[0] == before
+
+
+def test_one_bad_part_does_not_lose_the_good_parts(page):
+    pe = fact(page, "P/E")
+    good = {"text": f"The P/E of {pe['value']} assumes profit keeps up; a lower P/E would weaken this.",
+            "fact_ids": [pe["id"]]}
+    ca = run_case_against(page, FakeLLM(FeatureStore(), default=combined([good], drop="contradictions",
+                                                                          bad="pre_mortem")))
+    parts = {p.key: p for p in ca.parts}
+    assert ca.status == "run" and len(parts["bear"].kept) == 1
+    assert parts["contradiction"].status == "not run" and parts["contradiction"].why == \
+        'part "contradictions" is missing from the answer; the other parts are kept'
+    assert parts["premortem"].why == 'part "pre_mortem" is not a list of points; the other parts are kept'
+
+
+def test_one_call_with_thinking_off_and_the_output_allowance():
+    assert MAX_TOKENS == 4000 and THINKING_OFF == {"claude-sonnet-5-5": {"type": "between_tools"}}
+
+
+def test_thinking_off_is_sent_for_claude_sonnet_5_5(page):
+    class Sonnet(FakeLLM):
+        model = "claude-sonnet-5-5"
+    llm = Sonnet(FeatureStore(), default=combined())
+    run_case_against(page, llm)
+    assert llm.last_thinking == {"type": "between_tools"}
+    other = FakeLLM(FeatureStore(), default=combined())
+    run_case_against(page, other)
+    assert other.last_thinking is None  # another model: nothing sent it may reject

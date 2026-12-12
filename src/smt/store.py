@@ -57,6 +57,7 @@ ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS input_tokens BIGINT;
 ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS output_tokens BIGINT;
 ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS cache_hit BOOLEAN;
 ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS run_id VARCHAR;
+ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS truncated BOOLEAN;
 """
 
 
@@ -140,15 +141,17 @@ class FeatureStore:
 
     def log_llm_call(self, *, task: str, model: str, system: str | None, prompt: str, response: str,
                      input_tokens: int | None = None, output_tokens: int | None = None, cache_hit: bool = False,
-                     run_id: str | None = None) -> str:
+                     run_id: str | None = None, truncated: bool = False) -> str:
         """The recorder. Every LLM output is saved with a timestamp and the tokens the API reported.
-        A cache hit is saved too (cache_hit = true, 0 tokens), so hits are counted separately."""
+        A cache hit is saved too (cache_hit = true, 0 tokens), so hits are counted separately. A reply cut off at
+        max_tokens is saved with truncated = true (its tokens count) and is never served from the cache."""
         call_id = uuid.uuid4().hex
         with self._lock:
             self._con.execute(
                 "INSERT INTO llm_calls (call_id, task, model, system, prompt, response, called_at, input_tokens, "
-                "output_tokens, cache_hit, run_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                [call_id, task, model, system, prompt, response, _now(), input_tokens, output_tokens, cache_hit, run_id],
+                "output_tokens, cache_hit, run_id, truncated) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                [call_id, task, model, system, prompt, response, _now(), input_tokens, output_tokens, cache_hit, run_id,
+                 truncated],
             )
         return call_id
 
@@ -157,7 +160,7 @@ class FeatureStore:
         with self._lock:
             row = self._con.execute(
                 "SELECT response FROM llm_calls WHERE model = ? AND system IS NOT DISTINCT FROM ? AND prompt = ? "
-                "AND NOT coalesce(cache_hit, false) ORDER BY called_at DESC LIMIT 1", [model, system, prompt]).fetchone()
+                "AND NOT coalesce(cache_hit, false) AND NOT coalesce(truncated, false) ORDER BY called_at DESC LIMIT 1", [model, system, prompt]).fetchone()
         return row[0] if row else None
 
     def llm_tokens_since(self, since_utc: datetime) -> int:

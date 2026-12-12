@@ -30,6 +30,13 @@ MARK = re.compile(r"not computed|not available|not applicable|not loaded|not fou
 NUM = re.compile(r"\d{4}-\d{2}-\d{2}|\d[\d,]*(?:\.\d+)?")
 NOTE_KEEP = re.compile(r"not computed|not applicable|not loaded|not verified|not found|cannot|Not done yet", re.I)
 TITLE = "The case against (AI-written argument, not a finding)"
+TASK = "review_case_against"  # one call per stock (owner's decision, 12 Dec 2026)
+# Output allowance for the one call: at most 6 + 5 + 5 = 16 points of up to 60 words (about 80 tokens of text plus
+# about 40 of ids and JSON each) is about 1,900 tokens; 4,000 leaves about twice that as room. Thinking is turned off
+# (claude-sonnet-5-5: {"type": "between_tools"}), because thinking tokens count against max_tokens and on 12 Dec 2026
+# they used whole allowances before any text.
+MAX_TOKENS = 4_000
+THINKING_OFF = {"claude-sonnet-5-5": {"type": "between_tools"}}
 
 SYSTEM = ("You review a stock research page for a long-term investor. You only use the facts given, each with an id. "
           "You never calculate, never add numbers, never give a score, a rating, a price or any call to act. Every "
@@ -42,6 +49,7 @@ SYSTEM = ("You review a stock research page for a long-term investor. You only u
 @dataclass(frozen=True)
 class Reviewer:
     key: str
+    json_key: str
     title: str
     task: str
     min_points: int
@@ -53,14 +61,14 @@ class Reviewer:
 
 
 REVIEWERS = (
-    Reviewer("bear", "Bear advocate", "review_bear", 3, 6, 1200,
+    Reviewer("bear", "bear_advocate", "Bear advocate", "review_bear", 3, 6, 1200,
              "Write the strongest case against owning this stock: 3 to 6 points, strongest first, built only from "
              "these facts. End each point with what on this page would weaken it."),
-    Reviewer("contradiction", "Contradiction finder", "review_contradiction", 0, 5, 1200,
+    Reviewer("contradiction", "contradictions", "Contradiction finder", "review_contradiction", 0, 5, 1200,
              "Find pairs of facts on this page that pull in opposite directions (for example profit up while "
              "operating cash is negative): 0 to 5 pairs. Each point cites both facts of its pair in fact_ids. An "
              "empty list is a valid answer when none is found.", pair=True),
-    Reviewer("premortem", "Pre-mortem", "review_premortem", 3, 5, 1200,
+    Reviewer("premortem", "pre_mortem", "Pre-mortem", "review_premortem", 3, 5, 1200,
              "Imagine that, years from now, this holding has lost half its value. Give the most likely reasons: 3 to 5 "
              "paths built only from these facts. For each, put in \"watch\" the label of one fact already on this "
              "page to follow. Do not write the scenario's own numbers.", watch=True),
@@ -129,12 +137,14 @@ def payload_json(symbol: str, as_of, facts: list[dict]) -> str:
                       separators=(",", ":"))
 
 
-def prompt_for(rv: Reviewer, body: str, digest: str) -> str:
-    shape = '{"points": [{"text": "...", "fact_ids": ["F1", "C2"]' + (', "watch": "<a fact label>"' if rv.watch
-                                                                         else "") + "}]}"
+def prompt_for(body: str, digest: str) -> str:
+    """One prompt for the three reviewers: the facts once, three tasks, one JSON object with three keys."""
+    tasks = "\n".join(f"- \"{rv.json_key}\": {rv.ask}" for rv in REVIEWERS)
+    shape = ('{"bear_advocate": [{"text": "...", "fact_ids": ["F1"]}], "contradictions": [{"text": "...", '
+             '"fact_ids": ["F1", "C2"]}], "pre_mortem": [{"text": "...", "fact_ids": ["F3"], "watch": "<a fact label>"}]}')
     return (f"Input sha256: {digest}\nFacts (one per line; fields id, block, label, value, date, basis, status; an "
-            f"empty field is left out):\n{body}\n\nTask: {rv.ask}\nAnswer with JSON only, in this shape: "
-            f"{shape}")
+            f"empty field is left out):\n{body}\n\nThree tasks, each a list of points under its own key:\n{tasks}\n"
+            f"Answer with one JSON object only, in this shape: {shape}")
 
 
 # ---------------------------------------------------------------- code checks
@@ -178,6 +188,29 @@ def check_point(pt: dict, rv: Reviewer, facts: dict[str, dict], labels: set[str]
     return None
 
 
+def check_part(rv: Reviewer, points, by_id: dict, labels: set[str]) -> "Part":
+    """One part of the answer: missing or malformed -> not run (the other parts are kept); else each point checked."""
+    from smt.report import BANNED  # the page's own banned-word list
+
+    part = Part(rv.key, rv.title)
+    if not isinstance(points, list):
+        part.status = "not run"
+        part.why = (f"part \"{rv.json_key}\" " + ("is missing from the answer" if points is None else
+                                                  "is not a list of points") + "; the other parts are kept")
+        return part
+    part.written = len(points)
+    for n, pt in enumerate(points):
+        pt = pt if isinstance(pt, dict) else {"text": str(pt)}
+        why = (f"over the limit of {rv.max_points} points" if n >= rv.max_points else
+               check_point(pt, rv, by_id, labels, BANNED))
+        if why:
+            part.dropped.append((str(pt.get("text") or "")[:300], why))
+        else:
+            part.kept.append({"text": pt["text"].strip(), "labels": [by_id[str(i)]["label"] for i in pt["fact_ids"]],
+                              "watch": pt.get("watch")})
+    return part
+
+
 @dataclass
 class Part:
     key: str
@@ -199,6 +232,7 @@ class CaseAgainst:
     digest: str = ""
     facts: int = 0
     checks: int = 0
+    estimate: int = 0
 
 
 def run_case_against(page, llm, veto: list[str] | None = None, not_asked: str = "") -> CaseAgainst:
@@ -207,58 +241,47 @@ def run_case_against(page, llm, veto: list[str] | None = None, not_asked: str = 
         return CaseAgainst("not run", f"a critical code check failed ({veto[0]}), so the reviewers were not run")
     if llm is None:
         return CaseAgainst("not run", not_asked or "not asked for on this run")
-    from smt.report import BANNED  # the page's own banned-word list
-
     facts = page_facts(page)
     by_id = {f["id"]: f for f in facts}
     labels = {f["label"].strip().lower() for f in facts if f["kind"] == "figure"}
     body, digest = payload(page.symbol, page.as_of, facts)
     out = CaseAgainst("run", digest=digest, facts=sum(f["kind"] == "figure" for f in facts),
                       checks=sum(f["kind"] == "check" for f in facts))
-    for rv in REVIEWERS:
-        part = Part(rv.key, rv.title)
-        before = getattr(llm, "dry_run_tokens", 0)
-        try:
-            text = llm.complete(task=rv.task, system=SYSTEM, prompt=prompt_for(rv, body, digest),
-                                max_tokens=rv.max_tokens)
-        except LLMBudgetExceeded as e:
-            part.status, part.why = "not run", f"budget guard: {e}"
-            out.parts.append(part)
-            continue
-        if getattr(llm, "last_stop_reason", None) == "max_tokens":
-            part.status = "not run"
-            part.why = (f"the reply was cut off at the {rv.max_tokens:,}-token limit: treated as a failed call, no "
-                        "points kept, not retried")
-            part.cut_off = text
-            out.parts.append(part)
-            continue
+
+    def all_not_run(why: str, cut: str = "") -> CaseAgainst:
+        out.parts = [Part(rv.key, rv.title, status="not run", why=why, cut_off=cut if i == 0 else "")
+                     for i, rv in enumerate(REVIEWERS)]
+        return out
+
+    model = llm.model_for(TASK) if hasattr(llm, "model_for") else ""
+    before = getattr(llm, "dry_run_tokens", 0)
+    try:
+        text = llm.complete(task=TASK, system=SYSTEM, prompt=prompt_for(body, digest), max_tokens=MAX_TOKENS,
+                            thinking=THINKING_OFF.get(model))
+    except LLMBudgetExceeded as e:
+        all_not_run(f"budget guard: {e}")
+    else:
         if getattr(llm, "dry_run", False):
-            part.status, part.estimate = "not run", llm.dry_run_tokens - before
-            part.why = f"dry run, estimated {part.estimate:,} tokens"
-            out.parts.append(part)
-            continue
-        try:
-            start, end = text.find("{"), text.rfind("}")
-            points = json.loads(text[start:end + 1]).get("points") if start >= 0 else None
-            if not isinstance(points, list):
-                raise ValueError("no list of points")
-        except (ValueError, AttributeError) as e:
-            part.status, part.why = "not run", f"the answer was not valid JSON ({e}); nothing kept"
-            out.parts.append(part)
-            continue
-        part.written = len(points)
-        for n, pt in enumerate(points):
-            pt = pt if isinstance(pt, dict) else {"text": str(pt)}
-            why = (f"over the limit of {rv.max_points} points" if n >= rv.max_points else
-                   check_point(pt, rv, by_id, labels, BANNED))
-            if why:
-                part.dropped.append((str(pt.get("text") or "")[:300], why))
+            out.estimate = llm.dry_run_tokens - before
+            all_not_run(f"dry run, estimated {out.estimate:,} tokens for the one call")
+        elif getattr(llm, "last_stop_reason", None) == "max_tokens":
+            all_not_run(f"the reply was cut off at the {MAX_TOKENS:,}-token limit: a failed call, nothing kept, not "
+                        "cached, not retried", cut=text)
+        else:
+            try:
+                start_, end_ = text.find("{"), text.rfind("}")
+                answer = json.loads(text[start_:end_ + 1]) if start_ >= 0 else None
+                if not isinstance(answer, dict):
+                    raise ValueError("no JSON object")
+            except ValueError as e:
+                all_not_run(f"the answer was not valid JSON ({e}); nothing kept")
             else:
-                part.kept.append({"text": pt["text"].strip(), "labels": [by_id[str(i)]["label"] for i in pt["fact_ids"]],
-                                  "watch": pt.get("watch")})
-        out.parts.append(part)
+                for rv in REVIEWERS:
+                    out.parts.append(check_part(rv, answer.get(rv.json_key), by_id, labels))
     if all(p.status == "not run" for p in out.parts):
-        out.status, out.why = "not run", "; ".join(f"{p.title}: {p.why}" for p in out.parts)
+        whys = list(dict.fromkeys(p.why for p in out.parts))
+        out.status = "not run"
+        out.why = whys[0] if len(whys) == 1 else "; ".join(f"{p.title}: {p.why}" for p in out.parts)
     report_counts(page.symbol, out)
     return out
 

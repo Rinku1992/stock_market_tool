@@ -7,12 +7,17 @@ Every client goes through the same budget guard (GuardedClient.complete):
 
 1. Cache: the same model, system prompt and prompt answered before -> the stored answer, no API call.
    Cache hits are recorded with cache_hit = true and 0 tokens.
-2. Estimate the call: input ~ characters / 3 (rounded up, +10), output = max_tokens (the most it can use).
+2. Estimate the call: input ~ characters / 2.5 (rounded up, +10; measured 12 Dec 2026 on number-heavy pages, where
+   characters / 3 was ~20% low), output = max_tokens (the most it can use).
 3. Dry run (SMT_LLM_DRY_RUN=1): print task, model and estimate; no API call, nothing recorded.
 4. Caps (input + output tokens, real calls only): SMT_LLM_MAX_TOKENS_PER_RUN (default 100,000, per
    client, which is one engine run) and SMT_LLM_MAX_TOKENS_PER_DAY (default 300,000, India day, from the
    llm_calls table). If the estimate would pass a cap, LLMBudgetExceeded is raised. Never silent.
-5. After the call: input and output tokens from the API's usage field are recorded in llm_calls.
+5. After the call: input and output tokens from the API's usage field are recorded in llm_calls, and the estimate is
+   printed against the actual. A reply cut off at max_tokens (stop_reason "max_tokens") is recorded with
+   truncated = true and never served from the cache.
+6. thinking (optional, per call): passed to the API as given, e.g. {"type": "between_tools"} (thinking off on
+   claude-sonnet-5-5). On models that think by default, thinking tokens count against max_tokens.
 
 Model per task: SMT_CLAUDE_MODEL_<TASK> (task upper-cased, other characters as "_") overrides the
 default SMT_CLAUDE_MODEL for that task only.
@@ -29,11 +34,13 @@ from smt.store import FeatureStore
 DEFAULT_MODEL = "claude-sonnet-5-5"
 DEFAULT_MAX_TOKENS_PER_RUN = 100_000
 DEFAULT_MAX_TOKENS_PER_DAY = 300_000
+CHARS_PER_TOKEN = 2.5
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
 class LLMClient(Protocol):
-    def complete(self, *, task: str, prompt: str, system: str | None = None, max_tokens: int = 1024) -> str: ...
+    def complete(self, *, task: str, prompt: str, system: str | None = None, max_tokens: int = 1024,
+                 thinking: dict | None = None) -> str: ...
 
 
 class LLMBudgetExceeded(RuntimeError):
@@ -41,8 +48,8 @@ class LLMBudgetExceeded(RuntimeError):
 
 
 def estimate_tokens(prompt: str, system: str | None, max_tokens: int) -> tuple[int, int]:
-    """(estimated input, most output). About 4 characters a token in English; 3 is used to stay on the safe side."""
-    return math.ceil(len((system or "") + prompt) / 3) + 10, max_tokens
+    """(estimated input, most output). 2.5 characters a token (number-heavy pages measured at about 2.5)."""
+    return math.ceil(len((system or "") + prompt) / CHARS_PER_TOKEN) + 10, max_tokens
 
 
 def task_env_key(task: str) -> str:
@@ -92,11 +99,13 @@ class GuardedClient:
     def model_for(self, task: str) -> str:
         return self.model
 
-    def _send(self, *, model: str, prompt: str, system: str | None, max_tokens: int) -> tuple[str, int, int]:
-        """Make the real call. Returns (text, input tokens, output tokens)."""
+    def _send(self, *, model: str, prompt: str, system: str | None, max_tokens: int,
+              thinking: dict | None = None) -> tuple[str, int, int]:
+        """Make the real call. Returns (text, input tokens, output tokens) and sets last_stop_reason."""
         raise NotImplementedError
 
-    def complete(self, *, task: str, prompt: str, system: str | None = None, max_tokens: int = 1024) -> str:
+    def complete(self, *, task: str, prompt: str, system: str | None = None, max_tokens: int = 1024,
+                 thinking: dict | None = None) -> str:
         model = self.model_for(task)
         self.last_stop_reason = None  # set by _send: "max_tokens" when the reply was cut off at the limit
         cached = self._store.cached_llm_response(model=model, system=system, prompt=prompt)
@@ -127,11 +136,17 @@ class GuardedClient:
                 f"LLM budget: task '{task}' ({model}) needs up to about {est:,} tokens (input ~{est_in:,} + up to "
                 f"{est_out:,} output), which would pass {' and '.join(caps)}. Used so far: {self.run_tokens:,} this run, "
                 f"{day_used:,} today (India time). Nothing was sent. Raise the cap in .env only if this is expected.")
-        text, used_in, used_out = self._send(model=model, prompt=prompt, system=system, max_tokens=max_tokens)
+        text, used_in, used_out = self._send(model=model, prompt=prompt, system=system, max_tokens=max_tokens,
+                                             thinking=thinking)
         self.api_calls += 1
         self.run_tokens += used_in + used_out
+        cut = self.last_stop_reason == "max_tokens"
         self._store.log_llm_call(task=task, model=model, system=system, prompt=prompt, response=text,
-                                 input_tokens=used_in, output_tokens=used_out, cache_hit=False, run_id=self.run_id)
+                                 input_tokens=used_in, output_tokens=used_out, cache_hit=False, run_id=self.run_id,
+                                 truncated=cut)
+        print(f"[llm] task={task} input estimated {est_in:,} vs actual {used_in:,} "
+              f"({(used_in / est_in - 1) if est_in else 0:+.0%}); output allowance {est_out:,}, used {used_out:,}; "
+              f"stop {self.last_stop_reason}" + ("; CUT OFF: not cached" if cut else ""))
         return text
 
 
@@ -146,10 +161,13 @@ class ClaudeClient(GuardedClient):
     def model_for(self, task: str) -> str:
         return os.environ.get(task_env_key(task), "").strip() or self.model
 
-    def _send(self, *, model: str, prompt: str, system: str | None, max_tokens: int) -> tuple[str, int, int]:
+    def _send(self, *, model: str, prompt: str, system: str | None, max_tokens: int,
+              thinking: dict | None = None) -> tuple[str, int, int]:
         kwargs = {"model": model, "max_tokens": max_tokens, "messages": [{"role": "user", "content": prompt}]}
         if system:
             kwargs["system"] = system
+        if thinking is not None:
+            kwargs["thinking"] = thinking
         resp = self._client.messages.create(**kwargs)
         self.last_stop_reason = getattr(resp, "stop_reason", None)
         text = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
@@ -177,12 +195,15 @@ class FakeLLM(GuardedClient):
         self.sent = 0
         self._task = ""
 
-    def complete(self, *, task: str, prompt: str, system: str | None = None, max_tokens: int = 1024) -> str:
+    def complete(self, *, task: str, prompt: str, system: str | None = None, max_tokens: int = 1024,
+                 thinking: dict | None = None) -> str:
         self._task = task
-        return super().complete(task=task, prompt=prompt, system=system, max_tokens=max_tokens)
+        return super().complete(task=task, prompt=prompt, system=system, max_tokens=max_tokens, thinking=thinking)
 
-    def _send(self, *, model: str, prompt: str, system: str | None, max_tokens: int) -> tuple[str, int, int]:
+    def _send(self, *, model: str, prompt: str, system: str | None, max_tokens: int,
+              thinking: dict | None = None) -> tuple[str, int, int]:
         self.sent += 1
+        self.last_thinking = thinking
         text = self._responses.get(self._task, self._default)
         out = self._output_tokens if self._output_tokens is not None else max(1, len(text) // 3)
         self.last_stop_reason = "max_tokens" if out >= max_tokens else "end_turn"
