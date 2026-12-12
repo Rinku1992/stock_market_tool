@@ -24,6 +24,14 @@
       "what_was_read": "robots.txt (HTTP 200): 'User-agent: * Allow: /' with two PDFs and /cgi-bin/ disallowed. Every other page (home page, terms-of-use, terms-and-conditions, disclaimer) returned HTTP 403 with a Cloudflare 'Attention Required!' challenge to our honest User-Agent, so the terms could not be read. A block: stop, never get around it; the owner downloads by hand.",
       "checked_on": "2026-12-12",
       "checked_by": "Claude (say-do task), five requests 5 seconds apart"
+    },
+    "www.bseindia.com": {
+      "terms_url": "https://www.bseindia.com/termsofuse",
+      "robots_url": "https://www.bseindia.com/robots.txt",
+      "allowed": "no",
+      "what_was_read": "Unclear, so not allowed: robots.txt is not served as a text file (the address returns the site's 16,612-byte JavaScript home page, HTTP 200, text/html), and /termsofuse.html redirects to /termsofuse, which returns the same JavaScript page with no terms text readable without running scripts. Neither robots.txt nor the terms could be read. Shareholding patterns come from the owner's downloads.",
+      "checked_on": "2026-12-12",
+      "checked_by": "Claude (ownership task), five requests at least 5 seconds apart"
     }
   }
 }

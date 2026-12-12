@@ -12,6 +12,7 @@ from smt.analysts.earnings_quality import earnings_quality
 from smt.analysts.equity_research import financial_trend
 from smt.analysts.forensic_notes import forensic_notes
 from smt.analysts.market_activity import liquidity, market_beta, momentum, price_structure
+from smt.analysts.ownership import ownership
 from smt.analysts.portfolio import holding_context, overlap, position_size, thesis_tracker
 from smt.analysts.reverse_valuation import reverse_valuation
 from smt.analysts.say_do import say_do
@@ -22,7 +23,7 @@ DESKS: dict[str, list[Analyst]] = {
     "equity_research": [business_model, financial_trend, earnings_power, capital_allocation, credit, earnings_quality,
                         forensic_notes, capital_returns, relative_valuation,
                         reverse_valuation, say_do],
-    "market_activity": [price_structure, momentum, liquidity, market_beta],
+    "market_activity": [price_structure, momentum, liquidity, market_beta, ownership],
     "market_news": [make_dummy("event_clusterer", "market_news", AnalystKind.BOTH)],
     "industry_geo": [make_dummy("sector_cycle", "industry_geo", AnalystKind.BOTH)],
     "event_catalyst": [make_dummy("calendar", "event_catalyst")],

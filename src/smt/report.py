@@ -33,7 +33,7 @@ NA = "not available"
 BANNED = re.compile(r"\bbuy\b|\bsell\b|\btarget|\bfair value\b|\brecommend", re.I)
 FOOTER = "Facts and views from code. Not investment advice. Weights version {}."
 GROUPS = ["Business mix", "Clean numbers", "Cash", "Where the cash went", "Financial health", "Returns", "Price", "What the price assumes", "Value range",
-          "Governance and forensic", "Management say-do"]
+          "Governance and forensic", "Ownership", "Management say-do"]
 INTRO = {"Value range": WHATIF_HEAD}
 # sentences of the reverse valuation text copied under the value range block (text only, no maths)
 VR_NOTES = ("Value per share if", "Value per share =", "Each cell:", "The engine does not pick", "Stale price:",
@@ -60,6 +60,7 @@ CORE_WORDS = "verified company-identified items removed; filed exceptional items
 FMT = {
     "cr": _cr,
     "pct": lambda v: f"{v:.1%}",
+    "pct2": lambda v: f"{v:.2%}",
     "spct": lambda v: f"{v:+.1%}",
     "x": lambda v: f"{v:.1f}x",
     "r2": lambda v: f"{v:.2f}",
@@ -508,6 +509,26 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
     vr = [x for x in re.split(r"(?<=\.) (?=[A-Z])", rvt) if x.startswith(VR_NOTES)]
     if vr:
         notes.setdefault("Value range", []).extend(dict.fromkeys(vr))
+    # 7b. ownership (shareholding pattern; facts, not signals)
+    ow = text.get("ownership", "")
+    O = "Ownership"
+    ow_q = _find(ow, r"Quarter to " + _DATE)
+    ow_ya = _find(ow, r"Change against the quarter to " + _DATE + r" \(a year earlier\)")
+    add(O, "Promoter and promoter group", "own_promoter_pct", "pct", f"quarter to {ow_q}" if ow_q else "", "shareholding")
+    add(O, "Promoter holding, change over a year", "own_promoter_chg_1y", "pts",
+        f"{ow_ya} to {ow_q}" if ow_ya else "", "shareholding")
+    add(O, "Pledged or encumbered, % of promoter holding", "own_pledge_pct", "pct2", f"quarter to {ow_q}" if ow_q else "",
+        "shareholding")
+    add(O, "FPI holding, change over a year", "own_fpi_chg_1y", "pts", f"{ow_ya} to {ow_q}" if ow_ya else "", "shareholding")
+    add(O, "Mutual fund holding, change over a year", "own_mf_chg_1y", "pts", f"{ow_ya} to {ow_q}" if ow_ya else "",
+        "shareholding")
+    if "Widely held" in ow:
+        rows[:] = [r for r in rows if not (r.group == O and "romoter" in r.label)]
+    ow_notes = [x for x in re.split(r"(?<=\.) (?=[A-Z])", ow) if x.startswith(
+        ("Ownership: facts", "Quarter to", "Widely held", "Pledged or encumbered", "Total shares", "Change against",
+         "Change not available", "Pledge change", "No usable"))]
+    if ow_notes:
+        notes[O] = ow_notes
     # 8. management say-do (promises from earnings call transcripts against filed figures)
     sd = text.get("say_do", "")
     SD = "Management say-do"

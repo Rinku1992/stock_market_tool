@@ -1709,3 +1709,51 @@ Newest at the bottom. One entry per choice, with the reason.
      "Cost of debt" (missing is never zero).
   After the fixes the offline counts are unchanged: TCS 8 kept of 14, 6 dropped, 3 marked; TITAN 13 of 16, 3 dropped,
   3 marked; no comparison drops.
+
+## 12 Dec 2026: ownership desk part 1 (shareholding pattern and promoter pledge)
+
+- **Reviewer drop reason renamed** (owner): "comparison does not hold" -> "comparison is false" (no call word). Test
+  checks it holds no call or banned word.
+- **Data already there?** No: the `shareholding` dataset had no rows (never loaded), and no shareholding pattern file
+  is on disk (the results XBRL files only matched "CashPayments..." names).
+- **Source: stopped, owner downloads by hand.** bseindia.com checked on 12 Dec 2026 (five requests, at least 5 seconds
+  apart, honest client name): `/robots.txt` returns the site's 16,612-byte JavaScript home page (HTTP 200, text/html),
+  not a robots file; `/termsofuse.html` redirects to `/termsofuse`, which returns the same JavaScript page with no
+  terms text readable without running scripts. Unclear, so not allowed: register entry allowed = "no". nseindia.com is
+  never fetched.
+- **Files for the owner to download by hand** (15 XBRL files): the shareholding pattern of TCS, TITAN and M&MFIN for
+  the quarters ending 30 Sep 2025, 31 Dec 2025, 31 Mar 2026, 30 Jun 2026 and 30 Sep 2026, from NSE's corporate filings
+  shareholding pattern page (www.nseindia.com, Companies listing > Corporate filings > Shareholding pattern; each row
+  has an XBRL link; exact page address not verified, code never opens it). Save them under `data/shareholding/`
+  (ignored by git) and note each filing date shown on that page (Reg 31: within 21 days of the quarter end).
+- **Parser built against the expected taxonomy names: not verified on a real filing.** No real file was available, so
+  the element and member names in `src/smt/sources/shp_map.json` are the expected names of the exchange
+  shareholding-pattern taxonomy, written from memory, not read from a published file. The map says
+  `verified_on_real_filing: false`, and `python -m smt.ownership_cli add` then parses and prints but stores nothing.
+  First step with a real file: `python -m smt.ownership_cli elements FILE` prints every element and category member
+  holding share counts, %, or pledged / encumbered shares; the map is then set from that print, marked verified, and
+  only then is anything stored. No real run was made.
+- **Storage: `shareholding` v2** (no v1 rows ever existed): one row per stock, quarter end and group: promoter
+  (promoter and promoter group), fpi, mf, other_dii (banks, insurance, provident and pension funds, AIFs, other
+  financial and domestic institutions), retail_other (non-institutions, government, FDI and other foreign holders,
+  non-promoter non-public such as employee trusts and depository receipts), total. Columns: shares, pct (= shares /
+  total x 100, by code), filed_pct (the filing's own %, as filed, not used: its scale is not verified), pledged_shares
+  (promoter row: pledged or otherwise encumbered), quarter_ok and check_note (the sum check), doc_id (sha256 of the
+  file). Each group is the sum of its listed members; the total is the first listed total member that is filed (not
+  a sum, so a copy without a dimension is not counted twice). Every fact used must be dated at the quarter end, else
+  the file is refused. published_at = end of the filing day, India time (the owner's date, never guessed): a pattern
+  filed on day D is used from D + 1.
+- **Checks.** Groups add up to 100% +/- 0.1 point of total shares, else every row of the quarter is stored with
+  quarter_ok = false and the reason, and the analyst prints "Quarter to ... not used: ...". A group with no fact is
+  never stored as zero; the sum check then fails and names it (no promoter row = widely held, allowed). The share
+  count change between quarters is printed; above 20% it is noted as a likely bonus or split.
+- **Analyst `ownership`** (market activity and ownership desk; code only; views neutral; weight 0, no entry in the
+  desk weights file, which reads a missing analyst as 0): latest % by group; change in points against the previous
+  stored quarter and the same quarter end a year earlier ("not available" when not stored; "change not available:
+  needs 2 quarters" with one); pledge = pledged / promoter shares and its change. Check lines at starting values in
+  `assumptions/ownership_limits.json` v2026-12-12: pledge above 10% of promoter holding; pledge up 5 points or more in
+  a quarter; promoter holding down 2 points or more in a year. Widely held: said, no promoter or pledge Check.
+  Features (fractions): own_promoter_pct, own_promoter_chg_1y, own_pledge_pct, own_fpi_chg_1y, own_mf_chg_1y. Page
+  block "Ownership" (after Governance and forensic) with the label "facts, not signals". `python -m smt.ownership_cli
+  show SYMBOL` prints every stored figure with its file hash and filing date for the hand check.
+- **Not done:** promoter group debt, insider trades, bulk and block deals (later ownership parts).

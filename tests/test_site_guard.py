@@ -40,9 +40,10 @@ def guard(register, clock=None):
 
 
 def test_register_allows_no_site_yet():
-    """12 Dec 2026: the three company sites checked for transcripts all refuse automated access (DECISIONS.md)."""
+    """12 Dec 2026: the three company sites (transcripts) refuse automated access; bseindia.com is unclear (no readable
+    robots.txt or terms): none is allowed (DECISIONS.md)."""
     reg = load_register()
-    assert set(reg) == {"www.tcs.com", "www.titancompany.in", "www.mahindrafinance.com"}
+    assert set(reg) == {"www.tcs.com", "www.titancompany.in", "www.mahindrafinance.com", "www.bseindia.com"}
     assert all(e["allowed"] == "no" and all(e.get(f) for f in sg.FIELDS) for e in reg.values())
     assert "www.nseindia.com" not in reg
     with pytest.raises(SiteBlocked, match="not in the site register"):

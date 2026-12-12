@@ -341,7 +341,7 @@ def check_point(pt: dict, rv: Reviewer, facts: dict[str, dict], labels: set[str]
     if why:
         return why
     if any(c.holds is False for c in comparisons(text, cited)):
-        return "comparison does not hold"
+        return "comparison is false"
     if rv.watch:
         w = str(pt.get("watch") or "").strip().lower()
         if not w:
