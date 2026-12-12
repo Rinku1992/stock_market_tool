@@ -1774,3 +1774,59 @@ Newest at the bottom. One entry per choice, with the reason.
      such fact. Now any fact of a mapped element with another date refuses the file. Test.
   7. RISK, fixed: only the command line checked the verified flag. The adapter itself now refuses an unverified map
      (tests pass allow_unverified=True explicitly). Test.
+
+
+## Web app part 1 (12 Dec 2026)
+
+- **What.** `python -m smt.web` (FastAPI and uvicorn, new dependencies with python-multipart for the Confirm form).
+  Pages are built on the server, no JS framework. "/" has a symbol or name box (matches against stored symbols: your
+  holdings and the stored Nifty 100 list; company names are used when the instruments dataset holds them, which it does
+  not yet, so matching is on the symbol only; close matches by difflib), the as-of date (default today, India time) and
+  a link to the portfolio page. "/stock/{symbol}?as_of=" calls make_report, "/portfolio?as_of=" calls
+  make_portfolio_report: the same functions as the command line, still writing to reports/.
+- **Same page.** The app shows the written HTML file with one bar inserted after <body> (between `<!-- app bar -->`
+  markers): "Built <time IST>, as of <date>", links, buttons. Nothing else differs; a test compares it with to_html of
+  the same build, and the real run found 0 differing lines for TCS, TITAN, M&MFIN and the portfolio. The full page is
+  checked with check_words before it is served.
+- **15 minutes.** A default page (case against not run) that this app built for the same stock (or the portfolio)
+  and as-of date in the last 15 minutes is shown again from memory, with "Built at <time>" and a Rebuild button
+  (rebuild=1). Pages written by the command line (perhaps on another lake or older code) and case-against pages are
+  never reused.
+- **Case against.** The stock page's button opens a confirm page (GET): the engine runs once with DryRunClient (new in
+  llm.py: the guard's dry run with ClaudeClient's model choice, so the same cache key, and no API client: it cannot
+  send and needs no key). It shows the estimate, or "0 tokens" when the answer is in the cache, or why the reviewers
+  cannot run (review veto). Only a POST carrying the one-time code from that page runs it, through ClaudeClient and the
+  budget guard (which checks the caps again). A code is used once, is tied to the stock and date, and lasts 10 minutes:
+  a page from another site cannot make the app spend tokens. The default stock page says "not asked for on this run".
+- **Secrets.** The app reads no secret except in the two case-against steps (estimate and Confirm), which load .env
+  exactly as `python -m smt.report --case-against` does, so the estimate uses the same model, cache key and caps as
+  the real call; the key is never shown. Tests pass their own clients and never load .env. No Kite call: no Kite import in smt.web (tested); holdings
+  come from the lake.
+- **This computer only.** The host must be 127.0.0.1 (anything else stops with a clear error, before starting), and
+  requests whose Host header is not 127.0.0.1 or localhost are refused (DNS rebinding). Port 8000 by default; a busy
+  port gives a clear message. On the owner's machine port 8000 was held by another program on 12 Dec 2026, so the run
+  used --port 8001.
+- **Errors.** Unknown symbol (with close matches), no data, a bad or future as-of date, and engine errors are plain text
+  with the reason, never a stack trace. Builds run one at a time (one lake, one store).
+- **build_report.** make_report is now build_report (engine run and page, nothing written) plus write; the dry run uses
+  build_report so it never overwrites the page in reports/.
+- **Found and fixed: the page was not the same from run to run.** The Sources list read report_facts through
+  facts_asof, which keys rows by (item, year) and so kept one random row where a year has several (regions, one-off
+  items): TCS gave 4 different pages in 4 command-line runs. The page now lists every usable row from current_facts in
+  a full fixed order (source_facts, fact_order): 1 page in 4 runs for TCS, TITAN and M&MFIN. Analysts use facts_asof only
+  for one-row items, so no number changed. The AI reviewers' input does not include the Sources list (no cache miss).
+- **Red team (12 Dec 2026): no BLOCK, five RISK items; four fixed, one logged.**
+  1. RISK, fixed: the 15-minute reuse went by file time, so after Confirm the next plain visit showed the case-against
+     page (not "not run"), and a command-line page from another lake or older code could be shown. Now only default
+     pages this app built are reused, kept in memory; Confirm drops the stock's entry. Tests.
+  2. RISK, fixed: the dry run ran before .env was loaded, so on the first estimate the model, cache key and caps could
+     differ from the real call. Both steps now load .env first.
+  3. RISK, fixed: a dry run that hit the cache wrote a row to the LLM log (llm.py said a dry run records nothing), and
+     the "already in the cache" message could never show. A dry run now records nothing on a cache hit, and the
+     confirm page says "0 tokens" from the client's cache count. Test.
+  4. RISK, fixed: a page could be read while another request rewrote it. Pages are now written to a temporary file and
+     renamed (report.py, also for the command line), and the app reads the file under the build lock.
+  5. RISK, open: a page from another site can still make the browser send a GET that runs the engine (a rebuild, or a
+     confirm page's dry run). This spends no tokens and records nothing (item 3); the POST that spends tokens needs the
+     one-time code, which another site cannot read. Accepted for an app on 127.0.0.1; revisit if the app is ever served
+     beyond this computer.

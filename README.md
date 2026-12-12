@@ -28,6 +28,16 @@ scoring engine and backtest are built. See the status table in the blueprint.
     pytest                    # all tests
     python -m smt.cli RELIANCE
 
+## Web app (this computer only)
+
+    python -m smt.web                 # then open http://127.0.0.1:8000/
+    python -m smt.web --port 8001     # if port 8000 is taken by another program
+
+Type a symbol, pick the as-of date, open the stock page or the portfolio page. These are the same pages as
+`python -m smt.report` (also written to reports/). A page built in the last 15 minutes is shown again with a
+Rebuild button. "Case against" first shows the token estimate; the LLM reviewers run only after Confirm.
+Only host 127.0.0.1 is allowed. The app never calls Kite: holdings come from the stored data.
+
 ## Kite data (run on your own machine)
 
 Put `KITE_API_KEY` and `KITE_API_SECRET` in `.env`. Never commit them.

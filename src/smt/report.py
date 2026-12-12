@@ -764,9 +764,16 @@ def write(p: Page, folder: Path = REPORTS_DIR) -> tuple[Path, Path, str]:
     folder.mkdir(parents=True, exist_ok=True)
     stem = f"{p.symbol}_{p.as_of}"
     pm, ph = folder / f"{stem}.md", folder / f"{stem}.html"
-    pm.write_text(md)
-    ph.write_text(ht)
+    _atomic(pm, md)
+    _atomic(ph, ht)
     return pm, ph, md
+
+
+def _atomic(path: Path, text: str) -> None:
+    """Write to a temporary file and rename it: a reader never sees a half-written page."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    tmp.replace(path)
 
 
 # ---------------------------------------------------------------- portfolio page
@@ -880,8 +887,8 @@ def write_portfolio(p: PortfolioPage, folder: Path = REPORTS_DIR) -> tuple[Path,
     check_words(ht)
     folder.mkdir(parents=True, exist_ok=True)
     pm, ph = folder / f"portfolio_{p.as_of}.md", folder / f"portfolio_{p.as_of}.html"
-    pm.write_text(md)
-    ph.write_text(ht)
+    _atomic(pm, md)
+    _atomic(ph, ht)
     return pm, ph, md
 
 
@@ -908,8 +915,30 @@ def make_portfolio_report(as_of: date, lake_path: str = "data/lake", folder: Pat
 NOT_ASKED = "not asked for on this run (python -m smt.report SYMBOL --case-against runs the three LLM reviewers)"
 
 
-def make_report(symbol: str, as_of: date, lake_path: str = "data/lake", folder: Path = REPORTS_DIR, llm=None):
+def fact_order(r: dict) -> tuple:
+    """A full order for the Sources lines: item, year, then page, value and every other field (several regions of one
+    year used to tie, so the same page came out in a different order run to run)."""
+    return (r["item"], r["fiscal_year_end"], str(r.get("page")), str(r.get("value")),
+            tuple((k, str(r[k])) for k in sorted(r)))
+
+
+def source_facts(lake, iid: str, as_of: date) -> list[dict]:
+    """Every usable annual report row known at as_of, in a fixed order, for the Sources list. (facts_asof keeps one row
+    per item and year, which dropped all but one region or one-off item, a different one each run.)"""
     from smt.analysts import adjustments as adj
+    from smt.data.financials import market_close_utc
+    from smt.sources.owner_review import current_facts
+
+    rows = current_facts(lake, iid, market_close_utc(as_of)) if lake.has("report_facts") else []
+    return sorted((r for r in rows if adj.usable(r)), key=fact_order)
+
+
+def make_report(symbol: str, as_of: date, lake_path: str = "data/lake", folder: Path = REPORTS_DIR, llm=None):
+    return write(build_report(symbol, as_of, lake_path, llm), folder)
+
+
+def build_report(symbol: str, as_of: date, lake_path: str = "data/lake", llm=None) -> Page:
+    """The engine run and the page, nothing written (make_report writes it; the web app's dry run only builds it)."""
     from smt.calls import code_version
     from smt.data.lake import Lake
     from smt.data.members import symbol_to_isin
@@ -922,12 +951,11 @@ def make_report(symbol: str, as_of: date, lake_path: str = "data/lake", folder: 
         raise SystemExit(f"{symbol}: not in the loaded member lists, so no instrument id")
     store = FeatureStore()
     state = run(symbol, as_of, store, lake=lake, instrument_id=iid)
-    facts = [r for r in adj.facts_asof(lake, iid, as_of).values() if adj.usable(r)]
-    facts.sort(key=lambda r: (r["item"], r["fiscal_year_end"]))
+    facts = source_facts(lake, iid, as_of)
     page = build_page(state, store, code_version(), facts)
     from smt.review import case_against
     page.case_against = case_against(page, state.get("review"), llm, NOT_ASKED)
-    return write(page, folder)
+    return page
 
 
 def main(argv: list[str] | None = None) -> None:

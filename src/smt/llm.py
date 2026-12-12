@@ -114,6 +114,8 @@ class GuardedClient:
         if cached is not None:
             self.last_stop_reason = "cache"
             self.cache_hits += 1
+            if self.dry_run:  # a dry run records nothing
+                return cached
             self._store.log_llm_call(task=task, model=model, system=system, prompt=prompt, response=cached,
                                      input_tokens=0, output_tokens=0, cache_hit=True, run_id=self.run_id,
                                      settings=settings)
@@ -153,16 +155,24 @@ class GuardedClient:
         return text
 
 
+def claude_model(model: str | None = None) -> str:
+    return model or os.environ.get("SMT_CLAUDE_MODEL", DEFAULT_MODEL)
+
+
+def claude_model_for(task: str, model: str) -> str:
+    return os.environ.get(task_env_key(task), "").strip() or model
+
+
 class ClaudeClient(GuardedClient):
     def __init__(self, store: FeatureStore, model: str | None = None, **guard) -> None:
         super().__init__(store, **guard)
         import anthropic  # imported here so tests do not need a key
 
         self._client = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY from the environment; never logged
-        self.model = model or os.environ.get("SMT_CLAUDE_MODEL", DEFAULT_MODEL)
+        self.model = claude_model(model)
 
     def model_for(self, task: str) -> str:
-        return os.environ.get(task_env_key(task), "").strip() or self.model
+        return claude_model_for(task, self.model)
 
     def _send(self, *, model: str, prompt: str, system: str | None, max_tokens: int,
               thinking: dict | None = None) -> tuple[str, int, int]:
@@ -178,6 +188,22 @@ class ClaudeClient(GuardedClient):
         used_in = (u.input_tokens or 0) + (getattr(u, "cache_creation_input_tokens", 0) or 0) + (
             getattr(u, "cache_read_input_tokens", 0) or 0)
         return text, used_in, u.output_tokens or 0
+
+
+class DryRunClient(GuardedClient):
+    """The guard's dry run with the same model choice as ClaudeClient (so the same cache key), and no API client at
+    all: it needs no key, and _send can never run. A cached answer is still served from the cache (0 tokens)."""
+
+    def __init__(self, store: FeatureStore, model: str | None = None, **guard) -> None:
+        guard["dry_run"] = True
+        super().__init__(store, **guard)
+        self.model = claude_model(model)
+
+    def model_for(self, task: str) -> str:
+        return claude_model_for(task, self.model)
+
+    def _send(self, **kw) -> tuple[str, int, int]:
+        raise RuntimeError("DryRunClient never sends")
 
 
 class FakeLLM(GuardedClient):

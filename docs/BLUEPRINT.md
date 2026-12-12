@@ -121,7 +121,7 @@ sentinel (C), depth controller (C)
 | 4. LLM desks | News, credibility, extraction, forensic reading, input guard | Every claim carries a quote | |
 | 5. Review + verdict | Review unit, three horizon committees | One full verdict page | Code part of the review built 24 Nov 2026 (`smt.review`): evidence auditor, number re-checker, consistency check, review veto in scoring; Checks section on the stock page. LLM reviewers and committees not built. The three LLM reviewers built 12 Dec 2026, testing (`smt.review_llm`: bear advocate, contradiction finder, pre-mortem on the page's own facts; text only, every point checked by code; `python -m smt.report SYMBOL --case-against`) |
 | 6. Zerodha | Holdings pull, portfolio desk, sentinel | Holdings show hold/add/trim/exit | Holdings pull built (phase 1b). Portfolio desk built 26 Nov 2026, facts only (no hold/add/trim/exit): position size, overlap and risk share, holding context, thesis store (code part); `python -m smt.report --portfolio`. Sentinel not built |
-| 7. App | Web UI | Type a name, get the report | First step built 23 Nov 2026: `python -m smt.report SYMBOL` writes one page per stock (reports/, Markdown and HTML, not in git) from one engine run. No web UI yet |
+| 7. App | Web UI | Type a name, get the report | First step built 23 Nov 2026: `python -m smt.report SYMBOL` writes one page per stock (reports/, Markdown and HTML, not in git) from one engine run. Web app part 1 built 12 Dec 2026, testing: `python -m smt.web` (127.0.0.1 only) shows the same stock and portfolio pages as the command line, with symbol search, as-of date, 15-minute reuse with Rebuild, and the case against only after a confirm page with the dry-run token estimate. No Kite call from the app |
 
 ## Weight learning (planned)
 
