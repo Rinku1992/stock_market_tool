@@ -1481,3 +1481,52 @@ Newest at the bottom. One entry per choice, with the reason.
      the existing other income note.
   5. Wrong reasons: stress with no finance costs now "not applicable: no finance costs"; the year-ago line names the
      missing input instead of "no balance sheet a year earlier".
+
+## The review's three LLM reviewers: bear advocate, contradiction finder, pre-mortem (11 and 12 Dec 2026)
+
+- **What they are.** smt.review_llm, called through review.case_against after the page is built and the code checks
+  have run; not run when the review has a veto (a critical code check failed). Run only when asked (`python -m
+  smt.report SYMBOL --case-against`); every other page says "Not run: not asked for on this run". Text only: no feature,
+  no weight, no maths, no scores, no verdicts; views unchanged.
+- **Input: the page's own facts.** Key-number rows (id F..), Check lines (C..), and notes that say not computed / not
+  applicable / not loaded / not verified / not found / not done yet (N..). No raw filings, no web text. Format (owner's
+  choice, 11 Dec 2026): one plain line per fact, `id | block | label | value | date | basis | status`, each field with
+  its name, an empty field left out of that line only. The JSON form cost about 9% more tokens (42,157 against the
+  40,000 limit). Check and note lines carry a short label ("credit Check", "Financial health note"), not a copy of
+  their value (owner's choice, 12 Dec 2026). A test checks the compact input holds the same fact ids as the JSON form.
+- **Code checks, per point, against the page's facts (not the text sent):** every fact id exists (a contradiction cites
+  two); every number in the text is printed in a cited fact (same rounding; dates count as numbers); no banned word
+  (the page's list) and no call word (consider, avoid, buy, sell, hold, accumulate, overweight, ...); a point citing a
+  line marked not computed / not available / not applicable / not loaded / not found / not verified must say so; at
+  most 60 words; a pre-mortem "watch" is a figure label on the page; points beyond 6 / 5 / 5 are dropped. The page shows
+  kept points with their fact labels and the reason for each drop, never a dropped point's text; the command prints the
+  dropped text too.
+- **What failed on 12 Dec (first real run).** Three calls per stock, output allowance 1,200 (bear) / 1,200 / 1,200.
+  claude-sonnet-5-5 thinks by default, and thinking tokens count against max_tokens (Claude API docs, model migration
+  guide, "Migrating to Claude Sonnet 5.5"; "max_tokens is a hard limit on total output (thinking + response text)").
+  Five of six replies were cut off (two with no text at all); TITAN's contradiction finder kept 4 points. 45,785 tokens
+  spent, above the 39,487 estimate: input ran at about 2.5 characters a token on these number-heavy pages, not the 3
+  the guard assumed. Nothing from a cut-off reply was kept; no retry.
+- **Fixes (owner's decisions, 12 Dec 2026).**
+  1. One call per stock: the facts once, one JSON object with keys bear_advocate, contradictions, pre_mortem. A missing
+     or malformed part is reported and the other parts are kept.
+  2. Thinking off for these calls: `thinking: {"type": "between_tools"}` on claude-sonnet-5-5 (the documented way;
+     `{"type": "disabled"}` is a 400 on this model; accepted at effort high or below, the default high). Sent only for
+     that model. Output allowance 4,000 per stock: at most 16 points of up to 60 words is about 1,900 tokens, so about
+     twice that as room.
+  3. A reply cut off at max_tokens (stop_reason "max_tokens") is a failed call: nothing kept, recorded with
+     truncated = true (its tokens still count against the caps) and never served from the cache; no automatic retry.
+     The five cut-off replies of 12 Dec were marked truncated and their text cleared; the rows stay, so the day's spend
+     stays recorded (deleting them would hide 45,785 tokens from the day cap and llm_usage).
+  4. Input estimate: 2.5 characters a token (smt.llm.CHARS_PER_TOKEN), for every task. After each real call the guard
+     prints estimate against actual.
+- **Dry run and real run (as of 12 Dec 2026, limit 30,000).** Estimate 9,936 (TCS) + 11,532 (TITAN) = 21,468. Actual
+  7,591 + 9,259 = 16,850 (input estimate within 1%: 5,936 vs 5,943; 7,532 vs 7,500; output 1,648 and 1,759 of 4,000;
+  stop end_turn). Kept / written: TCS bear 5/6, contradictions 2/3, pre-mortem 5/5; TITAN bear 6/6, contradictions 3/5,
+  pre-mortem 5/5. Drops: a "not applicable" line stated as fact; the word "hold" (in "hold cash back": strict, kept as
+  the rule); two numbers not printed in a cited fact (45.3 and 0.0). Tokens on 12 Dec: 62,635 (45,785 failed run +
+  16,850).
+- **A pointer from the contradiction finder (not verified):** TCS page shows a cost of debt of 12.8% with no borrowings
+  (finance costs are mostly lease interest). Open item: look at how cost of debt is shown when borrowings are nil.
+- **Docs.** BLUEPRINT: "Weight learning (planned)", the owner's direction of 10 and 11 Dec 2026, not built. agent_tree:
+  TITAN's credit text said "four Checks" (it is three); the three reviewers shown as testing.
