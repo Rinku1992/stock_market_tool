@@ -108,11 +108,27 @@ def near_text(t: LimitTest, d: float) -> str:
             f"({d:.1%} {side} the limit; the Check fires {'above' if t.direction == 'above' else 'below'} it)")
 
 
+_QUOTE = re.compile(r"“[^”]*”")
+
+
+def sentences(text: str) -> list[str]:
+    """Sentences of a finding; a filing quote in curly quotes is never split (it may hold ". A")."""
+    quotes = _QUOTE.findall(text)
+    masked = _QUOTE.sub(lambda m, n=iter(range(len(quotes))): f"\x00{next(n)}\x00", text)
+    parts = [x.strip() for x in _SENTENCE.split(masked) if x.strip()]
+    return [re.sub(r"\x00(\d+)\x00", lambda m: quotes[int(m.group(1))], x) for x in parts]
+
+
 def key_figure(r: AnalystReport, key: str | None) -> str:
-    sentences = [s.strip() for s in _SENTENCE.split(r.finding) if s.strip()]
-    pick = next((s for s in sentences if key and key in s), None) or next(
-        (s for s in sentences if re.search(r"\d", s)), sentences[0] if sentences else "")
-    return pick if len(pick) <= 220 else pick[:217] + "..."
+    sentences_ = sentences(r.finding)
+    pick = next((s for s in sentences_ if key and key in s), None) or next(
+        (s for s in sentences_ if re.search(r"\d", s)), sentences_[0] if sentences_ else "")
+    if len(pick) <= 220:
+        return pick
+    cut = pick[:217]
+    if cut.count("“") > cut.count("”"):  # never leave a filing quote open (check_words masks closed quotes only)
+        cut = cut[:cut.rindex("“")].rstrip()
+    return cut + "..."
 
 
 # ---------------------------------------------------------------- committees
@@ -120,8 +136,7 @@ def key_figure(r: AnalystReport, key: str | None) -> str:
 def _unavailable(r: AnalystReport | None, phrases: list[str]) -> str | None:
     if r is None or r.finding == "not built yet":
         return "not built"
-    head = " ".join(_SENTENCE.split(r.finding)[:2])
-    hit = next((p for p in phrases if p in head), None)
+    hit = next((p for p in phrases if p in r.finding), None)  # phrases are exact analyst texts, so the whole finding
     if hit is None:
         return None
     return "not applicable for this stock type" if "not applicable" in hit else "no data for this stock"
@@ -153,8 +168,8 @@ def committees(state: dict, m: dict | None = None) -> list[Committee]:
     for hv in verdict.horizons:
         h = hv.horizon.value
         c = Committee(h, SPAN[h], hv.call.value, hv.confidence)
+        c.call_reasons = list(hv.reasons)  # the engine's reasons, for a call too
         if hv.call == Call.NO_CALL:
-            c.call_reasons = list(hv.reasons)
             zero = sorted(u for u, cells in weights.get("weights", {}).items() if float(cells.get(h, 0.0)) == 0)
             unbuilt = sorted(u for u, d in desks.items() if not desk_built(d))
             c.call_reasons.append("desks with weight 0 for this horizon: " + (", ".join(zero) or "none")
@@ -208,7 +223,8 @@ def lines(c: Committee) -> list[tuple[str, list[str]]]:
     """(heading, items) for the page, in page order."""
     out = []
     if c.call_reasons:
-        out.append(("Why no call (the scoring engine's reasons)", c.call_reasons))
+        out.append(("Why no call (the scoring engine's reasons)" if c.call == Call.NO_CALL.value
+                    else "The scoring engine's reasons", c.call_reasons))
     out.append(("Reasons for", c.reasons_for or ["none: no mapped analyst has a positive view for this horizon"]))
     out.append(("Reasons against", c.reasons_against or ["none: no mapped analyst has a negative view for this horizon"]))
     if c.neutral:

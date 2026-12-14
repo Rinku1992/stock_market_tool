@@ -236,3 +236,64 @@ def test_capital_allocation_payout_test_matches_its_check(paid, fires):
     t = next(t for t in book.tests if t.name == "payout_to_fcf")
     assert (t.value, t.limit, t.fired) == (pytest.approx(paid / 100), 1.0, fires)
     assert checks == ([t.check] if fires else [])
+
+
+# ---------------------------------------------------------------- red team fixes (14 Dec 2026)
+
+def test_say_do_and_ownership_with_no_data_are_not_available():
+    from smt.analysts.ownership import LABEL as OWN
+    from smt.analysts.say_do import LABEL as SD
+
+    reports = [rep("say_do", f"Management say-do. {SD} No verified promises from earnings call transcripts loaded."),
+               rep("ownership", f"{OWN} Quarter to 2026-06-30 not used: sum check failed. No usable shareholding "
+                                "pattern loaded as of 2026-12-12; not computed.")]
+    cs = cm.committees(state(reports))
+    assert "say_do (no data for this stock)" in by(cs, "long").not_available and by(cs, "long").neutral == []
+    assert "ownership (no data for this stock)" in by(cs, "short").not_available
+
+
+def test_a_call_keeps_the_engine_reasons():
+    reasons = ["equity_research: positive, strength 0.50, confidence 0.60, weight 1", "score +0.300, confidence 0.60"]
+    c = by(cm.committees(state([], reasons, call=Call.CONSIDER)), "mid")
+    assert c.call_reasons == reasons and cm.lines(c)[0] == ("The scoring engine's reasons", reasons)
+
+
+def test_key_figure_never_splits_or_cuts_a_filing_quote():
+    from smt.report import check_words
+
+    q = "“Fair value. Gain on the put option liability " + "x" * 200 + "”"
+    r = rep("price_structure", f"Close 10 on 2026-06-30. Item {q} booked.", views=view(Direction.POSITIVE, 0.5, Horizon.SHORT))
+    k = cm.key_figure(r, "Item")  # the long sentence with the quote
+    assert k.count("“") == k.count("”") and k.endswith("...")
+    check_words(k)
+    assert cm.sentences(f"A 1. Item {q} booked. B 2.")[1] == f"Item {q} booked."
+
+
+def test_portfolio_page_has_one_line_per_holding_per_horizon(tmp_path):
+    from test_portfolio import D as PD
+    from test_portfolio import make_lake
+
+    from smt.analysts import portfolio as pf
+    from smt.graph import run
+    from smt.report import build_portfolio_page, check_words, portfolio_html, portfolio_markdown
+    from smt.store import FeatureStore
+
+    lake = make_lake(tmp_path)
+    book = pf.get_book(lake, PD)
+    runs = []
+    for h in book.covered + book.not_covered:
+        store = FeatureStore()
+        runs.append((h, run(h.symbol, PD, store, lake=lake, instrument_id=h.iid), store))
+    v = runs[-1][1]["verdict"]  # make one holding's verdict a refusal
+    runs[-1][1]["verdict"] = v.model_copy(update={"horizons": [], "refused_reason": "data grade C: no prices"})
+    p = build_portfolio_page(book, runs, "abc")
+    assert [r[:3] for r in p.by_horizon[:3]] == [["AAA", "short (3-5 months)", "No call"],
+                                                 ["AAA", "mid (6-12 months)", "No call"],
+                                                 ["AAA", "long (2 years)", "No call"]]
+    assert p.by_horizon[-1] == [runs[-1][0].symbol, "all", "refused: data grade C: no prices", "not checked"]
+    assert len(p.by_horizon) == 3 * (len(runs) - 1) + 1
+    md, ht = portfolio_markdown(p), portfolio_html(p)
+    assert "## 7. Verdict by horizon" in md and "| Holding | Horizon | Call | Top risk |" in md
+    assert "<h2>7. Verdict by horizon</h2>" in ht
+    check_words(md)
+    check_words(ht)

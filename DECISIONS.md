@@ -1868,8 +1868,9 @@ Newest at the bottom. One entry per choice, with the reason.
   the rest shown. What would change the view: limit tests not fired but within 10% of their limit (relative; 10.0%
   counts), closest first, "<label> <value> against limit <limit> (<distance>)"; then the engine's block reasons (e.g.
   stale price) and the mapped analysts' missing inputs (could_not_check, except "direction rule" lines, up to 5).
-  Not available: no report (not built), or a finding whose first two sentences hold a phrase from the map (the lender
-  credit text, no results, no shareholding, no promises, momentum not computed, no annual report notes).
+  Not available: no report (not built), or a finding that holds one of the map's exact phrases (the lender credit text
+  "Credit: not applicable", no results, no shareholding, no promises, momentum not computed, no annual report notes).
+  A bare "not applicable" is not used: TCS prints "not applicable: no borrowings" and keeps its credit lines.
 - **Pages.** Stock page: "Verdict by horizon" inside section 2 (before the key numbers; section numbers unchanged),
   three sub-blocks; a refused stock keeps the old one-line verdict. Portfolio page: new section 7 "Verdict by horizon",
   one line per holding per horizon with the call and the top risk. The committees sit in a new Page field that
@@ -1879,3 +1880,14 @@ Newest at the bottom. One entry per choice, with the reason.
   committee runs; the run was made as of 12 Dec. TITAN mid: risks net debt 3.5x EBITDA and cash 0.11 of short debt;
   near a limit: net debt rise +48.6% against 50% (2.8% below). TCS: no credit risk (credit available: its "not
   applicable: no borrowings" line is not the lender text). M&MFIN: credit not applicable (lender). 0 tokens.
+- **Red team (14 Dec 2026): no BLOCK, four RISK items, all fixed.**
+  1. RISK, fixed: say_do (and ownership after skipped quarters) with no data showed as neutral, not "not available":
+     the phrase search looked at the first two sentences only. It now searches the whole finding for the map's exact
+     phrases. Test.
+  2. RISK, fixed: the portfolio section 7 and its refused row had no test. Test added (one line per holding per
+     horizon, a refused holding as one "all" line, check_words on both files).
+  3. RISK, fixed: with a call (consider / avoid), the engine's reasons were no longer printed (only copied for no
+     call). They are now always kept, headed "The scoring engine's reasons". Test.
+  4. RISK, fixed: a key figure could split or cut a filing quote, leaving an open quote mark that check_words does not
+     mask (a company's "Fair value ..." would have stopped the page). Sentences are split with quotes kept whole, and a
+     cut never leaves a quote open. Test.
