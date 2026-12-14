@@ -1,0 +1,37 @@
+{
+  "name": "committee_map",
+  "version": "2026-12-14",
+  "label": "starting values, judgement not measured",
+  "note": "Which analysts each horizon committee reads (smt.committees). Code only: the call itself comes from the scoring engine, unchanged; committees only sort the analysts' own views, limit tests and Check lines into reasons, risks and what would change the view. 'limits' (optional) keeps only those limit tests of the analyst, and only their Check lines (short horizon: the credit liquidity line). 'key' (optional) picks the analyst's sentence shown as its key figure (default: its first sentence with a number). 'one-off items' sit in earnings_power (core profit with company-identified items); 'valuation' is relative_valuation; 'market activity' is the four price analysts. near_share: a limit test not fired but within this share of its limit (relative) is listed under what would change the view. unavailable: phrases in the first two sentences of a finding that mean the analyst has nothing for this stock (lender, no data). Owner may change it (new version, old kept in history/).",
+  "near_share": 0.10,
+  "max_reasons": 5,
+  "max_risks": 5,
+  "risk_order": ["review", "credit", "forensic_notes"],
+  "unavailable": ["Credit: not applicable", "No quarterly results known", "No usable shareholding pattern", "No verified promises",
+                  "Momentum not computed", "not computed (no balance sheet loaded)", "no annual report notes loaded"],
+  "horizons": {
+    "short": [
+      {"analyst": "price_structure", "key": "3-month return"},
+      {"analyst": "momentum"},
+      {"analyst": "liquidity"},
+      {"analyst": "market_beta"},
+      {"analyst": "financial_trend"},
+      {"analyst": "ownership"},
+      {"analyst": "credit", "limits": ["cash_to_short_debt_min"]}
+    ],
+    "mid": [
+      {"analyst": "earnings_quality"},
+      {"analyst": "earnings_power"},
+      {"analyst": "relative_valuation"},
+      {"analyst": "credit"}
+    ],
+    "long": [
+      {"analyst": "capital_returns"},
+      {"analyst": "capital_allocation"},
+      {"analyst": "business_model"},
+      {"analyst": "forensic_notes"},
+      {"analyst": "say_do"},
+      {"analyst": "reverse_valuation"}
+    ]
+  }
+}

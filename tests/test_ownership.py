@@ -203,9 +203,15 @@ def test_checks_fire_at_exactly_the_limit(tmp_path):
     q1 = (date(2025, 9, 30), date(2025, 10, 15), G(520, 180, 100), 0)
     q2 = (date(2026, 6, 30), date(2026, 7, 15), G(500, 200, 100), 50)  # 10.00%
     q3 = (date(2026, 9, 30), date(2026, 10, 15), G(500, 200, 100), 75)  # 15.00%: +5.0 points; promoter 52 -> 50: -2.0
-    f = run(store(tmp_path, [q1, q2, q3]))[0].finding
+    r = run(store(tmp_path, [q1, q2, q3]))[0]
+    f = r.finding
     assert "Check: pledge rose +5.0 points of promoter holding in a quarter (limit 5 points)." in f
     assert "Check: promoter holding fell -2.0 points in a year (limit 2 points)." in f
+    t = {x.name: x for x in r.limit_tests}  # the limit tests carry the same decisions and the same Check lines
+    assert t["pledge_rise_quarter_points"].fired and t["pledge_rise_quarter_points"].check in f
+    assert t["promoter_fall_year_points"].fired and t["promoter_fall_year_points"].value == pytest.approx(0.02)
+    assert t["pledge_share_max"].fired and t["pledge_share_max"].value == pytest.approx(0.15)
+    assert {x.limits_file for x in r.limit_tests} == {"ownership_limits.json"}
 
 
 def test_no_per_quarter_check_across_a_gap(tmp_path):

@@ -26,7 +26,7 @@ import re
 from datetime import date
 from pathlib import Path
 
-from smt.analysts.base import AnalystContext
+from smt.analysts.base import AnalystContext, LimitBook
 from smt.analysts.valuation import UNIT, _base, _month_end
 from smt.data.financials import market_close_utc
 from smt.router import LENDER
@@ -175,7 +175,7 @@ def _fyl(d: date) -> str:
     return f"FY{d.year % 100:02d}"
 
 
-def geography_view(ctx: AnalystContext, lim: dict) -> dict:
+def geography_view(ctx: AnalystContext, lim: dict, book: LimitBook | None = None) -> dict:
     """Revenue by region and the major-customer line: {"parts", "checks", "features", "gaps", "geo_done",
     "customer_done", "regions", "fy"}."""
     rows, major = load_geography(ctx.lake, ctx.instrument_id, ctx.as_of)
@@ -244,12 +244,23 @@ def geography_view(ctx: AnalystContext, lim: dict) -> dict:
                                                                if r["fiscal_year_end"] == fy).date()))
         lim_out, lim_move = lim["limits"]["region_outside_home_share"], lim["limits"]["region_share_move"]
         for r in regs:
-            if r["name"].lower() != HOME and above(round(r["share"], 9), lim_out):
-                out["checks"].append(f"Check: one region outside India ({r['name']}) is {_pct(r['share'])} of revenue, "
-                                     f"above {_pct(lim_out)}.")
-            if r.get("move") is not None and above(round(abs(r["move"]), 9), lim_move):  # 9 places: no float noise
-                out["checks"].append(f"Check: the share of {r['name']} moved {r['move'] * 100:+.1f} points in a year "
-                                     f"({_fyl(prev_fy)} to {_fyl(fy)}), more than {lim_move * 100:.0f} points.")
+            if r["name"].lower() != HOME:
+                text = f"Check: one region outside India ({r['name']}) is {_pct(r['share'])} of revenue, above {_pct(lim_out)}."
+                fired = above(round(r["share"], 9), lim_out)
+                if book is not None:
+                    book.check("region_outside_home_share", f"{r['name']} share of revenue", r["share"], "above", "pct",
+                               fired, text)
+                if fired:
+                    out["checks"].append(text)
+            if r.get("move") is not None:
+                text = (f"Check: the share of {r['name']} moved {r['move'] * 100:+.1f} points in a year "
+                        f"({_fyl(prev_fy)} to {_fyl(fy)}), more than {lim_move * 100:.0f} points.")
+                fired = above(round(abs(r["move"]), 9), lim_move)  # 9 places: no float noise
+                if book is not None:
+                    book.check("region_share_move", f"Move in {r['name']} share of revenue in a year (either way)",
+                               abs(r["move"]), "above", "points", fired, text)
+                if fired:
+                    out["checks"].append(text)
     ver = sorted((r for r in major if r["verified"] is True and r["value_text"] in ("yes", "no")),
                  key=lambda r: r["fiscal_year_end"], reverse=True)
     if not ver:
@@ -278,7 +289,8 @@ def business_model(ctx: AnalystContext) -> AnalystReport:
     lender = b is not None and b.st.label == LENDER
     rows = load_segments(ctx.lake, ctx.instrument_id, ctx.as_of)
     lim = load_limits()
-    geo = geography_view(ctx, lim)
+    book = LimitBook(lim, SETTINGS)
+    geo = geography_view(ctx, lim, book)
     nd = not_done(geo["geo_done"], geo["customer_done"])
     geo_text = " ".join(geo["parts"] + geo["checks"])
     gaps = [nd.rstrip(".")] + geo["gaps"]
@@ -286,9 +298,9 @@ def business_model(ctx: AnalystContext) -> AnalystReport:
         basis = any(r["consolidated"] for r in rows)
         rows = [r for r in rows if r["consolidated"] == basis]
     if not rows:
-        return _report(ctx, "Business mix: no segment figures in the results filings loaded for this stock; not "
+        return book.attach(_report(ctx, "Business mix: no segment figures in the results filings loaded for this stock; not "
                        f"computed. {geo_text} {nd}", gaps + ["segments: no segment figures filed or loaded"], [],
-                       geo["features"], b=b, facts=geo["evidence"])
+                       geo["features"], b=b, facts=geo["evidence"]))
     last = max(r["period_end"] for r in rows)
     window = quarter_ends(last, 4)
     loaded = {r["period_end"] for r in rows}
@@ -306,7 +318,7 @@ def business_model(ctx: AnalystContext) -> AnalystReport:
     gaps += [f"segments, quarter {s} (not used)" for s in skipped]
     if not used:
         parts.append("Not computed: no reconciled quarter in the latest 4.")
-        return _report(ctx, " ".join(parts + [geo_text, nd]), gaps, [], geo["features"], b=b, facts=geo["evidence"])
+        return book.attach(_report(ctx, " ".join(parts + [geo_text, nd]), gaps, [], geo["features"], b=b, facts=geo["evidence"]))
     if len(used) < 4:
         parts.append(f"Figures cover {len(used)} quarter(s) only, not 12 months.")
     segs = mix(rows, used)
@@ -357,18 +369,23 @@ def business_model(ctx: AnalystContext) -> AnalystReport:
         parts.append(s)
         if c["top2"] is not None:
             feats["bm_top2_segment_share"] = c["top2"]
-        if not lender and above(c["top"], lim["limits"]["top_segment_share"]):
-            checks.append(f"Check: the largest segment ({segs[0]['name']}) is {_pct(c['top'])} of segment revenue, "
-                          f"above {_pct(lim['limits']['top_segment_share'])}.")
+        text = (f"Check: the largest segment ({segs[0]['name']}) is {_pct(c['top'])} of segment revenue, "
+                f"above {_pct(lim['limits']['top_segment_share'])}.")
+        if not lender and book.check("top_segment_share", f"Largest segment ({segs[0]['name']}) / segment revenue",
+                                     c["top"], "above", "pct", above(c["top"], lim["limits"]["top_segment_share"]), text):
+            checks.append(text)
     if c["top_profit"] is not None:
         feats["bm_top_profit_share"] = c["top_profit"]
         base_txt = (f"the profits of the profit-making segments, {_cr(c['profit_base'])} (a segment has a loss; net "
                     f"segment result {_cr(c['result_total'])})" if c["losses"] else
                     f"total segment result {_cr(c['result_total'])}")
         parts.append(f"Largest profit contributor: {c['lead']['name']}, {_pct(c['top_profit'])} of {base_txt}.")
-        if not lender and above(c["top_profit"], lim["limits"]["top_profit_share"]):
-            checks.append(f"Check: one segment ({c['lead']['name']}) gives {_pct(c['top_profit'])} of segment profit, "
-                          f"above {_pct(lim['limits']['top_profit_share'])}.")
+        text = (f"Check: one segment ({c['lead']['name']}) gives {_pct(c['top_profit'])} of segment profit, "
+                f"above {_pct(lim['limits']['top_profit_share'])}.")
+        if not lender and book.check("top_profit_share", f"Largest profit contributor ({c['lead']['name']}) / segment "
+                                     "profit", c["top_profit"], "above", "pct",
+                                     above(c["top_profit"], lim["limits"]["top_profit_share"]), text):
+            checks.append(text)
     elif c["result_total"] is not None:
         parts.append(f"Profit concentration not computed: total segment result is {_cr(c['result_total'])} (not positive).")
     else:
@@ -384,8 +401,8 @@ def business_model(ctx: AnalystContext) -> AnalystReport:
     parts += checks
     parts.append(geo_text)
     parts.append(nd)
-    return _report(ctx, " ".join(p for p in parts if p), gaps, used, {**feats, **geo["features"]},
-                   facts=geo["evidence"])
+    return book.attach(_report(ctx, " ".join(p for p in parts if p), gaps, used, {**feats, **geo["features"]},
+                   facts=geo["evidence"]))
 
 
 def yoy(rows: list[dict], last: date, loaded: set[date]) -> str:

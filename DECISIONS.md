@@ -1830,3 +1830,52 @@ Newest at the bottom. One entry per choice, with the reason.
      confirm page's dry run). This spends no tokens and records nothing (item 3); the POST that spends tokens needs the
      one-time code, which another site cannot read. Accepted for an app on 127.0.0.1; revisit if the app is ever served
      beyond this computer.
+
+
+## Horizon committees and limit tests (14 Dec 2026)
+
+- **Web app (step 0).** Rebuild (POST /stock/{symbol}/rebuild, /portfolio/rebuild) and the case-against estimate (POST
+  .../case-against/estimate) are POST only; any POST whose Sec-Fetch-Site header is present and not "same-origin" or
+  "none" is refused (403). The old GET forms do nothing: rebuild=1 is ignored and the estimate GET gives 405. This
+  closes the open cross-site item of 12 Dec. A first visit to a page (a GET) still builds it, as any page view does.
+- **Limit tests.** AnalystReport has a new optional field limit_tests (default empty; no other field changes meaning).
+  LimitTest: name (the key in the limits file), label, value, limit, direction (above / below fires), unit (x, ratio,
+  pct, pct_signed, points), fired, limits_file, version, and check (the exact Check line when fired; added so a test and
+  its line can be matched). They are recorded by LimitBook.check at the same place, with the same figure and the same
+  comparison (and rounding) as the Check line, so the two cannot disagree. Filled in credit (5), capital_allocation (4,
+  per window), earnings_quality (6: exceptional either sign on the absolute share; other income, replaced by the
+  adjusted share when non-operating items sit inside it; one-off share; tax rate low and high as two tests; working
+  capital gap for receivables and inventories), forensic_notes (5), business_model (top segment and top profit share,
+  not for lenders; each region outside India; each region's move), ownership (3; the two point limits fire at or above,
+  on points rounded as printed) and position_size (single stock, its sector, top five; their text is the "Limit
+  breached" entry, not a Check line).
+- **Check lines with no limit test** (not from a limits file): credit's negative operating cash with net debt and net
+  cash turning to net debt; capital allocation's payouts, borrowing or acquisitions with negative cash; forensic
+  auditor lines; business model loss segments and the major-customer sentence (a yes/no, not a figure); one-off item
+  placement lines; financial_trend's "profit moved far more than revenue" (fixed in code at 50% and 2x, not in a
+  limits file) and negative operating cash. They still count as risks.
+- **Committees** (`smt.committees`, code only; map `assumptions/committee_map.json` v2026-12-14, starting values):
+  short = price_structure, momentum, liquidity, market_beta, financial_trend, ownership, credit (cash_to_short_debt_min
+  only: the liquidity line); mid = earnings_quality, earnings_power (one-off items and core profit), relative_valuation
+  (valuation), credit; long = capital_returns, capital_allocation, business_model, forensic_notes, say_do,
+  reverse_valuation. The map is checked on load: exactly three horizons, known analyst ids only (unknown refused),
+  limits a list, near_share between 0 and 1.
+- **Per horizon:** the call is the scoring engine's, unchanged. With no call: its reasons as stated, plus the desks
+  with weight 0 for the horizon and the desks not built. Reasons for / against: the mapped analysts' positive /
+  negative views, strongest first by their own strength, up to 5 each, each with its key figure (the sentence named by
+  'key' in the map, else the first sentence with a number). Neutral analysts in one line. Main risks: review veto and
+  re-check fails first, then Check lines of credit, forensic notes, then the rest in map order; up to 5, the count of
+  the rest shown. What would change the view: limit tests not fired but within 10% of their limit (relative; 10.0%
+  counts), closest first, "<label> <value> against limit <limit> (<distance>)"; then the engine's block reasons (e.g.
+  stale price) and the mapped analysts' missing inputs (could_not_check, except "direction rule" lines, up to 5).
+  Not available: no report (not built), or a finding whose first two sentences hold a phrase from the map (the lender
+  credit text, no results, no shareholding, no promises, momentum not computed, no annual report notes).
+- **Pages.** Stock page: "Verdict by horizon" inside section 2 (before the key numbers; section numbers unchanged),
+  three sub-blocks; a refused stock keeps the old one-line verdict. Portfolio page: new section 7 "Verdict by horizon",
+  one line per holding per horizon with the call and the top risk. The committees sit in a new Page field that
+  review_llm.page_facts does not read, so the AI reviewers' input does not change (tested: page_facts equal with and
+  without the block).
+- **Real run.** As of 14 Dec every stock is refused: the latest stored close (13 Nov) is 31 days old, grade C, so no
+  committee runs; the run was made as of 12 Dec. TITAN mid: risks net debt 3.5x EBITDA and cash 0.11 of short debt;
+  near a limit: net debt rise +48.6% against 50% (2.8% below). TCS: no credit risk (credit available: its "not
+  applicable: no borrowings" line is not the lender text). M&MFIN: credit not applicable (lender). 0 tokens.

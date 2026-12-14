@@ -35,6 +35,9 @@ FOOTER = "Facts and views from code. Not investment advice. Weights version {}."
 GROUPS = ["Business mix", "Clean numbers", "Cash", "Where the cash went", "Financial health", "Returns", "Price", "What the price assumes", "Value range",
           "Governance and forensic", "Ownership", "Management say-do"]
 INTRO = {"Value range": WHATIF_HEAD}
+COMMITTEE_NOTE = ("Committees by horizon (code only): the call is the scoring engine's; reasons, risks and what would "
+                  "change the view are the mapped analysts' own views, Check lines and limit tests "
+                  "(assumptions/committee_map.json, starting values).")
 # sentences of the reverse valuation text copied under the value range block (text only, no maths)
 VR_NOTES = ("Value per share if", "Value per share =", "Each cell:", "The engine does not pick", "Stale price:",
             "Real estate: profit is lumpy (booked on handover), so this value range", "Growth adds no value here",
@@ -100,6 +103,7 @@ class Page:
     position: list[tuple[str, str]] = field(default_factory=list)  # portfolio desk findings, only when held
     tables: dict[str, list] = field(default_factory=dict)  # group -> [(header, rows)] read from analyst text
     case_against: object = None  # smt.review_llm.CaseAgainst: the three LLM reviewers (text only), or None
+    committees: list = field(default_factory=list)  # smt.committees.Committee per horizon (not in the reviewers' input)
 
 
 _SEG = re.compile(r"(?P<name>.+?) (?P<rev>Rs [\d,]+ crore)(?: \((?P<share>[\d.]+%)\))?, result (?P<res>Rs -?[\d,]+ crore|"
@@ -593,11 +597,15 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
     for g in dict.fromkeys(g for r in state.get("reports", []) for g in r.could_not_check):
         if flag.search(g):
             checks["flags"].append(g)
-    return Page(state["symbol"], as_of, header, verdict, rows, desks, list(v.not_checked) or ["nothing listed"],
+    page = Page(state["symbol"], as_of, header, verdict, rows, desks, list(v.not_checked) or ["nothing listed"],
                 sources or ["none"], FOOTER.format(v.weights_version or "none"), notes, checks,
                 dict(rvw.set_aside) if rvw is not None else {}, list(v.grade_reasons),
                 [(r.dataset, r.detail, r.status, r.reason) for r in (state["grades"].table if state.get("grades") else [])],
                 position, tables)
+    if v.horizons and not v.refused_reason:
+        from smt.committees import committees
+        page.committees = committees(state)
+    return page
 
 
 # ---------------------------------------------------------------- rendering
@@ -616,10 +624,18 @@ def to_markdown(p: Page) -> str:
         if k == "Data grade":
             out += [f"  - {x}" for x in p.grade_reasons]
     out += ["", f"## {next(n)}. Verdict", ""]
-    for h, head, reasons in p.verdict:
-        out.append(f"**{h}:** {head}")
-        out += [f"- {r}" for r in reasons]
-        out.append("")
+    if p.committees:
+        from smt.committees import call_text, lines as c_lines
+        out += ["### Verdict by horizon", "", f"_{COMMITTEE_NOTE}_", ""]
+        for c in p.committees:
+            out += [f"#### {c.horizon.capitalize()} ({c.span}): {call_text(c)}", ""]
+            for head, items in c_lines(c):
+                out += [f"**{head}:**"] + [f"- {x}" for x in items] + [""]
+    else:
+        for h, head, reasons in p.verdict:
+            out.append(f"**{h}:** {head}")
+            out += [f"- {r}" for r in reasons]
+            out.append("")
     out += [f"## {next(n)}. Checks", ""]
     for title, key in CHECK_PARTS:
         items = p.checks.get(key, [])
@@ -688,8 +704,18 @@ def to_html(p: Page) -> str:
         extra = ("<ul>" + "".join(f"<li>{e(x)}</li>" for x in p.grade_reasons) + "</ul>") if k == "Data grade" else ""
         out.append(f"<tr><th>{e(k)}</th><td>{e(v)}{extra}</td></tr>")
     out += ["</table>", f"<h2>{next(n)}. Verdict</h2>"]
-    for h, head, reasons in p.verdict:
-        out.append(f"<p class='call'>{e(h)}: {e(head)}</p><ul>" + "".join(f"<li>{e(r)}</li>" for r in reasons) + "</ul>")
+    if p.committees:
+        from smt.committees import call_text, lines as c_lines
+        out += ["<h3>Verdict by horizon</h3>", f"<p class='muted'><em>{e(COMMITTEE_NOTE)}</em></p>"]
+        for c in p.committees:
+            out.append(f"<h4 class='call'>{e(c.horizon.capitalize())} ({e(c.span)}): {e(call_text(c))}</h4>")
+            for head, items in c_lines(c):
+                out.append(f"<p><strong>{e(head)}:</strong></p><ul>" + "".join(f"<li>{e(x)}</li>" for x in items)
+                           + "</ul>")
+    else:
+        for h, head, reasons in p.verdict:
+            out.append(f"<p class='call'>{e(h)}: {e(head)}</p><ul>" + "".join(f"<li>{e(r)}</li>" for r in reasons)
+                       + "</ul>")
     out.append(f"<h2>{next(n)}. Checks</h2>")
     for title, key in CHECK_PARTS:
         items = p.checks.get(key, [])
@@ -788,6 +814,7 @@ class PortfolioPage:
     limits: list[str]
     not_covered: list[str]
     footer: str
+    by_horizon: list[list[str]] = field(default_factory=list)  # holding, horizon, call, top risk (committees)
 
 
 PF_COLS = ["Holding", "Weight", "Risk share", "Sector", "Gain", "Data grade", "Short", "Mid", "Long"]
@@ -801,7 +828,7 @@ def build_portfolio_page(book, runs: list[tuple], version: str) -> PortfolioPage
         return None if got is None else (got["text_value"] if text else got["value"])
 
     as_of = runs[0][1]["as_of"] if runs else book.holdings_date
-    rows, level, weights_version = [], None, "none"
+    rows, level, weights_version, by_horizon = [], None, "none", []
     for h, state, store in runs:
         v = state["verdict"]
         weights_version = v.weights_version or weights_version
@@ -815,6 +842,13 @@ def build_portfolio_page(book, runs: list[tuple], version: str) -> PortfolioPage
                      sec or NA, FMT["spct"](g) if g is not None else NA, grade] + calls)
         if level is None and w is not None:
             level = (h, state, store)
+        if v.horizons and not v.refused_reason:
+            from smt.committees import call_text, committees
+            for c in committees(state):
+                by_horizon.append([h.symbol, f"{c.horizon} ({c.span})", call_text(c),
+                                   c.risks[0] if c.risks else "none"])
+        else:
+            by_horizon.append([h.symbol, "all", "refused: " + (v.refused_reason or "no verdict"), "not checked"])
     sectors, risk, limits, not_covered = [], [], [], []
     if level is not None:
         h, state, store = level
@@ -843,10 +877,11 @@ def build_portfolio_page(book, runs: list[tuple], version: str) -> PortfolioPage
                                                                             str(len(book.covered))),
               ("Engine commit", version)]
     return PortfolioPage(as_of, header, rows, sectors or [("all", NA)], risk or [("Risk", NA)],
-                         limits or [NA], not_covered or ["none"], FOOTER.format(weights_version))
+                         limits or [NA], not_covered or ["none"], FOOTER.format(weights_version), by_horizon)
 
 
-PF_SECTIONS = ["Header", "Holdings", "Sector weights", "Risk", "Limits", "Not covered"]
+PF_SECTIONS = ["Header", "Holdings", "Sector weights", "Risk", "Limits", "Not covered", "Verdict by horizon"]
+PF_HCOLS = ["Holding", "Horizon", "Call", "Top risk"]
 
 
 def portfolio_markdown(p: PortfolioPage) -> str:
@@ -858,6 +893,8 @@ def portfolio_markdown(p: PortfolioPage) -> str:
     out += ["", "## 5. Limits", "", "Limits are owner settings, starting values (single stock 10%, single sector 30%, "
             "top five 50%)."] + [f"- {x}" for x in p.limits]
     out += ["", "## 6. Not covered", ""] + [f"- {x}" for x in p.not_covered]
+    out += ["", "## 7. Verdict by horizon", "", f"_{COMMITTEE_NOTE}_", "", "| " + " | ".join(PF_HCOLS) + " |",
+            "|" + "---|" * len(PF_HCOLS)] + ["| " + " | ".join(r) + " |" for r in p.by_horizon]
     out += ["", "---", "", p.footer, ""]
     return "\n".join(out)
 
@@ -877,6 +914,9 @@ def portfolio_html(p: PortfolioPage) -> str:
     out += ["<h2>5. Limits</h2><p class='muted'>Limits are owner settings, starting values (single stock 10%, single "
             "sector 30%, top five 50%).</p><ul>"] + [f"<li>{e(x)}</li>" for x in p.limits] + ["</ul>"]
     out += ["<h2>6. Not covered</h2><ul>"] + [f"<li>{e(x)}</li>" for x in p.not_covered] + ["</ul>"]
+    out += ["<h2>7. Verdict by horizon</h2>", f"<p class='muted'><em>{e(COMMITTEE_NOTE)}</em></p><table><tr>"
+            + "".join(f"<th>{e(c)}</th>" for c in PF_HCOLS) + "</tr>"]
+    out += ["<tr>" + "".join(f"<td>{e(c)}</td>" for c in r) + "</tr>" for r in p.by_horizon] + ["</table>"]
     out += [f"<hr><p class='muted'>{e(p.footer)}</p></body></html>"]
     return "\n".join(out)
 

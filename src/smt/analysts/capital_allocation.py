@@ -33,7 +33,7 @@ from datetime import date
 from pathlib import Path
 
 from smt.analysts import adjustments as adj
-from smt.analysts.base import AnalystContext
+from smt.analysts.base import AnalystContext, LimitBook
 from smt.analysts.valuation import (SHARE_JUMP, Base, Fin, _base, _cash, _lease_figures, _no_data, _report,
                                     share_counts)
 from smt.router import LENDER, REAL_ESTATE
@@ -261,8 +261,16 @@ def _entry(label: str, v: float | None, ocf: float | None, profit: float | None)
     return f"{label} {_cr(v)}" + (f" ({', '.join(shares)})" if shares else "")
 
 
-def window_lines(w: Window, profit: float | None, lim: dict, checks: list, feats: dict | None, gaps: list
-                 ) -> list[str]:
+def _test(book, name: str, label: str, value: float, unit: str, fired: bool, text: str, checks: list) -> None:
+    """Record the limit test (when a LimitBook is given) and add the Check line when it fired."""
+    if book is not None:
+        book.check(name, label, value, "above", unit, fired, text)
+    if fired:
+        checks.append(text)
+
+
+def window_lines(w: Window, profit: float | None, lim: dict, checks: list, feats: dict | None, gaps: list,
+                 book=None) -> list[str]:
     v = w.values
     ocf = v["operating cash"]
     out = []
@@ -338,9 +346,10 @@ def window_lines(w: Window, profit: float | None, lim: dict, checks: list, feats
             bits.append(f"{_pc(paid / fcf)} of free cash flow")
             if feats is not None:
                 feats["ca_payout_to_fcf"] = paid / fcf
-            if above(paid / fcf, lim["payout_to_fcf"]):
-                checks.append(f"Check: dividends and buybacks were {_pc(paid / fcf)} of free cash flow in the "
-                              f"{w.label}, above {lim['payout_to_fcf']:.0%}.")
+            _test(book, "payout_to_fcf", f"Dividends and buybacks / free cash flow ({w.label})", paid / fcf, "pct",
+                  above(paid / fcf, lim["payout_to_fcf"]),
+                  f"Check: dividends and buybacks were {_pc(paid / fcf)} of free cash flow in the {w.label}, above "
+                  f"{lim['payout_to_fcf']:.0%}.", checks)
         elif fcf is not None:
             bits.append("share of free cash flow not computed (free cash flow is zero or negative)")
         out.append(f"Payout, {w.label}: dividends + buybacks Rs {paid / CRORE:,.0f} crore: " + "; ".join(bits) + ".")
@@ -359,9 +368,10 @@ def window_lines(w: Window, profit: float | None, lim: dict, checks: list, feats
             line += f" = {nb / ocf:+.1%} of operating cash"
             if feats is not None:
                 feats["ca_net_borrowing_to_ocf"] = nb / ocf
-            if above(nb / ocf, lim["net_borrowing_to_ocf"]):
-                checks.append(f"Check: net new borrowing was {_pc(nb / ocf)} of operating cash in the {w.label}, above "
-                              f"{lim['net_borrowing_to_ocf']:.0%}.")
+            _test(book, "net_borrowing_to_ocf", f"Net new borrowing / operating cash ({w.label})", nb / ocf, "pct",
+                  above(nb / ocf, lim["net_borrowing_to_ocf"]),
+                  f"Check: net new borrowing was {_pc(nb / ocf)} of operating cash in the {w.label}, above "
+                  f"{lim['net_borrowing_to_ocf']:.0%}.", checks)
         elif nb > 0:
             checks.append(f"Check: net new borrowing of Rs {nb / CRORE:,.0f} crore in the {w.label} while operating "
                           f"cash was Rs {ocf / CRORE:,.0f} crore (zero or negative).")
@@ -369,24 +379,27 @@ def window_lines(w: Window, profit: float | None, lim: dict, checks: list, feats
     # acquisitions
     acq = v["acquisitions"]
     if acq is not None and acq > 0:
-        if ocf > 0 and above(acq / ocf, lim["acquisitions_to_ocf"]):
-            checks.append(f"Check: acquisitions were {_pc(acq / ocf)} of operating cash in the {w.label}, above "
-                          f"{lim['acquisitions_to_ocf']:.0%}.")
-        elif ocf <= 0:
+        if ocf > 0:
+            _test(book, "acquisitions_to_ocf", f"Acquisitions / operating cash ({w.label})", acq / ocf, "pct",
+                  above(acq / ocf, lim["acquisitions_to_ocf"]),
+                  f"Check: acquisitions were {_pc(acq / ocf)} of operating cash in the {w.label}, above "
+                  f"{lim['acquisitions_to_ocf']:.0%}.", checks)
+        else:
             checks.append(f"Check: acquisitions of Rs {acq / CRORE:,.0f} crore in the {w.label} while operating cash "
                           f"was Rs {ocf / CRORE:,.0f} crore (zero or negative).")
     return out
 
 
-def share_lines(b: Base, w: Window, lim: dict, checks: list, feats: dict | None, gaps: list) -> str:
+def share_lines(b: Base, w: Window, lim: dict, checks: list, feats: dict | None, gaps: list, book=None) -> str:
     ch, text, _ = share_change(b.fin, w.end)
     if ch is None:
         gaps.append(f"share count change, {w.label}: {text}")
         return f"Share count, {w.label}: {text}."
     if feats is not None:
         feats["ca_share_count_change"] = ch
-    if above(ch, lim["share_count_rise"]):
-        checks.append(f"Check: the share count rose {ch:+.1%} in the year to {w.end}, above {lim['share_count_rise']:.0%}.")
+    _test(book, "share_count_rise", f"Share count change in the year to {w.end}", ch, "pct_signed",
+          above(ch, lim["share_count_rise"]),
+          f"Check: the share count rose {ch:+.1%} in the year to {w.end}, above {lim['share_count_rise']:.0%}.", checks)
     return f"Share count, {w.label}: {text}."
 
 
@@ -394,7 +407,8 @@ def capital_allocation(ctx: AnalystContext) -> AnalystReport:
     b = _base(ctx)
     if b is None:
         return _no_data(ctx, ID)
-    lim = load_limits()["limits"]
+    settings = load_limits()
+    lim, book = settings["limits"], LimitBook(settings, SETTINGS)
     gaps, feats, checks = list(b.gaps), {}, []
     lender, realty = b.st.label == LENDER, b.st.label == REAL_ESTATE
     parts = [b.st.describe(), f"Where the cash went ({b.fin.basis}; cash flow statements filed with the results, "
@@ -418,22 +432,22 @@ def capital_allocation(ctx: AnalystContext) -> AnalystReport:
         if not w.ok:
             gaps.append(f"cash flow, {w.label}: {w.why}")
             parts.append(f"{w.label[0].upper() + w.label[1:]}: not computed ({w.why}).")
-            parts.append(share_lines(b, w, lim, checks, f, gaps))
+            parts.append(share_lines(b, w, lim, checks, f, gaps, book))
             continue
         if lender:
             v = w.values
             parts.append(f"Dividends and buybacks, {w.label}: dividends {_cr(v['dividends'])}; buybacks "
                          f"{_cr(v['buybacks'])}.")
-            parts.append(share_lines(b, w, lim, checks, f, gaps))
+            parts.append(share_lines(b, w, lim, checks, f, gaps, book))
             continue
         profit, how = owners_profit(b.fin, w)
         if profit is None:
             gaps.append(f"owners' profit, {w.label}: {how}")
-        parts += window_lines(w, profit, lim, checks, f, gaps)
-        parts.append(share_lines(b, w, lim, checks, f, gaps))
+        parts += window_lines(w, profit, lim, checks, f, gaps, book)
+        parts.append(share_lines(b, w, lim, checks, f, gaps, book))
         parts += net_debt_lines(ctx, b, w, gaps)
     if realty:
         parts.append(REAL_ESTATE_NOTE)
     parts += list(dict.fromkeys(checks))
     parts.append(NOT_DONE)
-    return _report(ctx, ID, " ".join(parts), b, gaps, feats)
+    return book.attach(_report(ctx, ID, " ".join(parts), b, gaps, feats))
