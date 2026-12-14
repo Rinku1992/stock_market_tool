@@ -29,7 +29,7 @@ from functools import lru_cache
 from math import sqrt
 from pathlib import Path
 
-from smt.analysts.base import AnalystContext
+from smt.analysts.base import AnalystContext, LimitBook
 from smt.schema import AnalystKind, AnalystReport, Evidence, neutral_views
 
 UNIT = "portfolio"
@@ -291,6 +291,7 @@ def position_size(ctx: AnalystContext) -> AnalystReport:
         return out
     lim = book.settings["limits"]
     label = book.settings["label"]
+    lb = LimitBook(book.settings, SETTINGS)
     dates = sorted({x.close_date for x in book.covered})
     head = (f"Account {book.account}: holdings of {book.holdings_date}; market value = quantity x latest close "
             f"(closes {dates[0]} to {dates[-1]})." if dates else
@@ -329,17 +330,27 @@ def position_size(ctx: AnalystContext) -> AnalystReport:
                  "known" + (f" and {in_funds:.1%} is in diversified funds" if in_funds else "")
                  + ", which the check does not cover.")
     feats["pf_sector_unknown_share"] = unknown
-    breaches = [f"{x.symbol} {wx:.1%} above the single stock limit {lim['single_stock']:.0%}"
-                for x, wx in zip(book.covered, book.weights) if wx > lim["single_stock"] and not x.fund]
-    breaches += [f"sector {k} {v:.1%} above the single sector limit {lim['single_sector']:.0%}"
-                 for k, v in sw.items() if k not in NO_SECTOR_LIMIT and v > lim["single_sector"]]
+    stock_b = lambda x, wx: f"{x.symbol} {wx:.1%} above the single stock limit {lim['single_stock']:.0%}"  # noqa: E731
+    sector_b = lambda k, v: f"sector {k} {v:.1%} above the single sector limit {lim['single_sector']:.0%}"  # noqa: E731
+    top_b = f"top five {top5:.1%} above the top five limit {lim['top_five']:.0%}"
+    breaches = [stock_b(x, wx) for x, wx in zip(book.covered, book.weights) if wx > lim["single_stock"] and not x.fund]
+    breaches += [sector_b(k, v) for k, v in sw.items() if k not in NO_SECTOR_LIMIT and v > lim["single_sector"]]
     if top5 > lim["top_five"]:
-        breaches.append(f"top five {top5:.1%} above the top five limit {lim['top_five']:.0%}")
+        breaches.append(top_b)
+    # this holding's own limit tests (the breach text is what the page prints after "Limit breached:")
+    if i is not None:
+        w, sec = book.weights[i], h.sector or NOT_KNOWN
+        if not h.fund:
+            lb.check("single_stock", f"{h.symbol} weight", w, "above", "pct", w > lim["single_stock"], stock_b(h, w))
+        if sec not in NO_SECTOR_LIMIT:
+            lb.check("single_sector", f"Sector {sec} weight", sw[sec], "above", "pct", sw[sec] > lim["single_sector"],
+                     sector_b(sec, sw[sec]))
+    lb.check("top_five", "Top five holdings' weight", top5, "above", "pct", top5 > lim["top_five"], top_b)
     parts.append(("Limit breached: " + "; ".join(breaches) + ".") if breaches else "No limit breached.")
     feats["pf_breaches"] = len(breaches)
     _save(ctx, aid, feats, texts)
     gaps = [f"not covered: {x.symbol} (no stored price)" for x in book.not_covered]
-    return _report(ctx, aid, " ".join(parts) + _not_covered_line(book), _evidence(book, h), gaps)
+    return lb.attach(_report(ctx, aid, " ".join(parts) + _not_covered_line(book), _evidence(book, h), gaps))
 
 
 def overlap(ctx: AnalystContext) -> AnalystReport:

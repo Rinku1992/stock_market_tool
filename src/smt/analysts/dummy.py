@@ -17,4 +17,5 @@ def make_dummy(analyst_id: str, unit: str, kind: AnalystKind = AnalystKind.CODE)
             could_not_check=["everything: placeholder analyst"],
         )
 
+    run.analyst_id = analyst_id  # the committee map checks ids against the registry
     return run

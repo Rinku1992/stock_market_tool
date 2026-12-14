@@ -214,6 +214,8 @@ def test_ratios_by_hand_and_each_limit_just_inside(build):
 def test_each_limit_just_outside(build, kw, check):
     _, r = run(build, numbers(**kw) + AUDIT_ROWS)
     assert check in r.finding and r.finding.count("Check:") == 1
+    assert [t.check for t in r.limit_tests if t.fired] == [check]
+    assert all(t.direction == "above" and t.limits_file == "forensic_limits.json" for t in r.limit_tests)
 
 
 def test_lender_prints_contingent_share_without_a_check(build):

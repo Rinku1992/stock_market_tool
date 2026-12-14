@@ -22,6 +22,7 @@ from smt.analysts import adjustments as adj
 from smt.analysts import one_offs as oo
 from smt.analysts.base import AnalystContext
 from smt.analysts.forensic_notes import base_value, short_quote, verified
+from smt.analysts.base import LimitBook
 from smt.analysts.valuation import CASH_LABEL, Base, _base, _cash, _ebit, _lease_figures, _no_data, _report
 from smt.router import LENDER, REAL_ESTATE
 from smt.schema import AnalystReport
@@ -119,7 +120,8 @@ def credit(ctx: AnalystContext) -> AnalystReport:
         return _no_data(ctx, ID)
     if b.st.label == LENDER:
         return _report(ctx, ID, LENDER_TEXT, b, list(b.gaps))
-    lim = load_limits()["limits"]
+    settings = load_limits()
+    lim, book = settings["limits"], LimitBook(settings, SETTINGS)
     fin, q = b.fin, b.q
     gaps, feats, checks = list(b.gaps), {}, []
     realty = b.st.label == REAL_ESTATE
@@ -182,9 +184,10 @@ def credit(ctx: AnalystContext) -> AnalystReport:
         parts.append(f"Lead view: {lead_view}.")
         if ebitda and ebitda > 0 and lead_nd > 0:
             feats["cr_net_debt_ebitda"] = lead_nd / ebitda
-            if above(lead_nd / ebitda, lim["net_debt_ebitda_max"]):
-                checks.append(f"Check: net debt is {_x(lead_nd / ebitda)} EBITDA ({lead_view}), above "
-                              f"{_x(lim['net_debt_ebitda_max'])}.")
+            text = f"Check: net debt is {_x(lead_nd / ebitda)} EBITDA ({lead_view}), above {_x(lim['net_debt_ebitda_max'])}."
+            if book.check("net_debt_ebitda_max", f"Net debt / EBITDA ({lead_view})", lead_nd / ebitda, "above", "x",
+                          above(lead_nd / ebitda, lim["net_debt_ebitda_max"]), text):
+                checks.append(text)
     cur, non = fin.get(d, "I", "borrowings_current"), fin.get(d, "I", "borrowings_noncurrent")
     if cur is None or non is None:
         parts.append("Share of borrowings due within a year: not computed (borrowings not filed).")
@@ -219,9 +222,10 @@ def credit(ctx: AnalystContext) -> AnalystReport:
                          f"{oo.signed(sum(r['value'] for r in removed))} before tax): EBIT {_cr(clean)} / finance costs = "
                          f"{_x(clean / fc)}" + (f"; EBITDA {_cr(ebitda_c)} / finance costs = {_x(ebitda_c / fc)}"
                                                  if ebitda_c is not None else "") + ".")
-        if below(head / fc, lim["interest_cover_min"]):
-            checks.append(f"Check: interest cover is {_x(head / fc)} ({head_name}), below "
-                          f"{_x(lim['interest_cover_min'])}.")
+        text = f"Check: interest cover is {_x(head / fc)} ({head_name}), below {_x(lim['interest_cover_min'])}."
+        if book.check("interest_cover_min", f"Interest cover ({head_name})", head / fc, "below", "x",
+                      below(head / fc, lim["interest_cover_min"]), text):
+            checks.append(text)
         # fixed charge cover: lease payments for the same 12 months
         lp, how = fin.cf_ttm(LEASE_PAID)
         if ebitda is None:
@@ -245,9 +249,11 @@ def credit(ctx: AnalystContext) -> AnalystReport:
         feats["cr_cash_to_short_debt"] = cash / cur
         parts.append(f"Cash / borrowings due within a year {cash / cur:.2f} ({CASH_LABEL} {_cr(cash)} / "
                      f"borrowings due within a year {_cr(cur)}).")
-        if below(cash / cur, lim["cash_to_short_debt_min"]):
-            checks.append(f"Check: cash is {cash / cur:.2f} times borrowings due within a year, below "
-                          f"{lim['cash_to_short_debt_min']:.2f}.")
+        text = (f"Check: cash is {cash / cur:.2f} times borrowings due within a year, below "
+                f"{lim['cash_to_short_debt_min']:.2f}.")
+        if book.check("cash_to_short_debt_min", "Cash / borrowings due within a year", cash / cur, "below", "ratio",
+                      below(cash / cur, lim["cash_to_short_debt_min"]), text):
+            checks.append(text)
     ca, cl = fin.get(d, "I", "current_assets"), fin.get(d, "I", "current_liabilities")
     if ca is None or not cl:
         parts.append("Current ratio: not computed (current assets or current liabilities not filed).")
@@ -310,9 +316,10 @@ def credit(ctx: AnalystContext) -> AnalystReport:
                 s += f"; net debt / EBITDA {_x(lead_nd / ebitda_s)} ({lead_view})"
             parts.append(s + ".")
             feats[f"cr_stress_cover_{int(fall * 100)}"] = e_s / fc_s
-            if case == 2 and below(e_s / fc_s, lim["stress_cover_min"]):
-                checks.append(f"Check: in stress case 2 interest cover falls to {_x(e_s / fc_s)}, below "
-                              f"{_x(lim['stress_cover_min'])}.")
+            text = f"Check: in stress case 2 interest cover falls to {_x(e_s / fc_s)}, below {_x(lim['stress_cover_min'])}."
+            if case == 2 and book.check("stress_cover_min", f"Interest cover in stress case 2 ({head_name})",
+                                        e_s / fc_s, "below", "x", below(e_s / fc_s, lim["stress_cover_min"]), text):
+                checks.append(text)
 
     # ---- change against a year ago
     d0 = fin.opening(d)
@@ -333,9 +340,10 @@ def credit(ctx: AnalystContext) -> AnalystReport:
                  f"{'+' if nd1 >= nd0 else '-'}Rs {abs(nd1 - nd0) / CRORE:,.0f} crore in net debt")
             if nd0 > 0:
                 s += f" ({nd1 / nd0 - 1:+.0%})"
-                if above(nd1 / nd0 - 1, lim["net_debt_rise_max"]):
-                    checks.append(f"Check: net debt rose {nd1 / nd0 - 1:+.0%} in a year ({v}), above "
-                                  f"{lim['net_debt_rise_max']:.0%}.")
+                text = f"Check: net debt rose {nd1 / nd0 - 1:+.0%} in a year ({v}), above {lim['net_debt_rise_max']:.0%}."
+                if book.check("net_debt_rise_max", f"Net debt change in a year ({v})", nd1 / nd0 - 1, "above",
+                              "pct_signed", above(nd1 / nd0 - 1, lim["net_debt_rise_max"]), text):
+                    checks.append(text)
             elif nd1 > 0:
                 checks.append(f"Check: net debt went from net cash on {d0} to {_cr(nd1)} on {d} ({v}).")
             parts.append(s + ".")
@@ -371,4 +379,4 @@ def credit(ctx: AnalystContext) -> AnalystReport:
         parts.append(REAL_ESTATE_NOTE)
     parts += list(dict.fromkeys(checks))
     parts.append(NOT_DONE)
-    return _report(ctx, ID, " ".join(parts), b, gaps, feats)
+    return book.attach(_report(ctx, ID, " ".join(parts), b, gaps, feats))

@@ -129,6 +129,9 @@ def test_position_size_holding_context_and_not_covered(tmp_path):
     assert "Limit breached: AAA 75.0% above the single stock limit 10%; BBB 25.0% above the single stock limit 10%" in f
     assert "Not covered (no stored price, left out of the maths): CCC." in f
     assert "trim" not in f.lower()
+    t = {x.name: x for x in pf.position_size(c).limit_tests}
+    assert t["single_stock"].fired and t["single_stock"].check == "AAA 75.0% above the single stock limit 10%"
+    assert t["single_stock"].check in f and t["single_sector"].fired and t["top_five"].fired
     assert feat(c, "pf_weight") == pytest.approx(0.75)
     h = pf.holding_context(c).finding
     assert "money invested Rs 8,000" in h and "Market value Rs 12,000" in h and "gain Rs 4,000 (+50.0%)" in h

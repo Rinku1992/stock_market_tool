@@ -24,7 +24,7 @@ from datetime import date
 from pathlib import Path
 
 from smt.analysts import adjustments as adj
-from smt.analysts.base import AnalystContext
+from smt.analysts.base import AnalystContext, LimitBook
 from smt.analysts.valuation import _base, _report
 from smt.router import LENDER
 from smt.schema import AnalystReport
@@ -124,6 +124,7 @@ def forensic_notes(ctx: AnalystContext) -> AnalystReport:
     b = _base(ctx)
     st = load_limits()
     lim, label = st["limits"], st["label"]
+    book = LimitBook(st, SETTINGS)
     facts = {k: r for k, r in adj.facts_asof(ctx.lake, ctx.instrument_id, ctx.as_of).items() if k[0] in FORENSIC}
     gaps = list(b.gaps) if b else []
     if not facts:
@@ -176,8 +177,9 @@ def forensic_notes(ctx: AnalystContext) -> AnalystReport:
             parts.append(f"{s}; {LENDER_NOTE}.")
             continue
         parts.append(s + ".")
-        if above(x, lim[limit_key]):
-            checks.append(f"Check: {name.lower()} are {_pct(x)} of {base_name}, above {_pct(lim[limit_key])}.")
+        text = f"Check: {name.lower()} are {_pct(x)} of {base_name}, above {_pct(lim[limit_key])}."
+        if book.check(limit_key, f"{name} / {base_name}", x, "above", "pct", above(x, lim[limit_key]), text):
+            checks.append(text)
 
     op = row("auditor_opinion")
     if op is None:
@@ -213,4 +215,4 @@ def forensic_notes(ctx: AnalystContext) -> AnalystReport:
             parts.append(s + ".")
             checks.append(f"Check: auditor changed: {_fy(fy0)} {firm0['value_text']}, {_fy(fy)} {firm['value_text']}.")
     parts += checks
-    return _report(ctx, AID, " ".join(parts), b, gaps, feats)
+    return book.attach(_report(ctx, AID, " ".join(parts), b, gaps, feats))

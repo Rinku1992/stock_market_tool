@@ -22,7 +22,7 @@ import json
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from smt.analysts.base import AnalystContext
+from smt.analysts.base import AnalystContext, LimitBook
 from smt.data.financials import market_close_utc
 from smt.schema import AnalystKind, AnalystReport, Evidence, neutral_views
 
@@ -102,7 +102,8 @@ def _pts(x: float) -> str:
 
 
 def ownership(ctx: AnalystContext) -> AnalystReport:
-    lim = load_limits()["limits"]
+    settings = load_limits()
+    lim, book = settings["limits"], LimitBook(settings, SETTINGS)
     good, skipped, stored = quarters(load_shareholding(ctx.lake, ctx.instrument_id, ctx.as_of))
     parts, gaps, feats, checks = [LABEL], [], {}, []
     parts += skipped
@@ -129,9 +130,10 @@ def ownership(ctx: AnalystContext) -> AnalystReport:
             feats["own_pledge_pct"] = pl
             parts.append(f"Pledged or encumbered: {pl:.2%} of promoter holding (pledged shares "
                          f"{cur['promoter']['pledged_shares']:,.0f} / promoter shares {cur['promoter']['shares']:,.0f}).")
-            if pl > lim["pledge_share_max"]:
-                checks.append(f"Check: pledge {pl:.1%} of promoter holding is above the limit of "
-                              f"{lim['pledge_share_max']:.0%}.")
+            text = f"Check: pledge {pl:.1%} of promoter holding is above the limit of {lim['pledge_share_max']:.0%}."
+            if book.check("pledge_share_max", "Pledge / promoter holding", pl, "above", "pct",
+                          pl > lim["pledge_share_max"], text):
+                checks.append(text)
     if len(qs) < 2:
         parts.append("Change not available: needs 2 quarters.")
         gaps.append("ownership: change not available, needs 2 quarters")
@@ -154,9 +156,13 @@ def ownership(ctx: AnalystContext) -> AnalystReport:
                 parts.append(f"Pledge change against {p}: {_pts(pl - pp)} of promoter holding.")
                 if p != _prev_quarter(q):
                     parts.append(f"{p} is not the quarter before {q}: no per-quarter pledge Check.")
-                elif rise >= round(lim["pledge_rise_quarter_points"] * 100, 1):
-                    checks.append(f"Check: pledge rose {_pts(pl - pp)} of promoter holding in a quarter (limit "
-                                  f"{lim['pledge_rise_quarter_points'] * 100:.0f} points).")
+                else:
+                    text = (f"Check: pledge rose {_pts(pl - pp)} of promoter holding in a quarter (limit "
+                            f"{lim['pledge_rise_quarter_points'] * 100:.0f} points).")
+                    # fires at or above the limit, on points rounded as printed
+                    if book.check("pledge_rise_quarter_points", f"Pledge change against {p}", pl - pp, "above",
+                                  "points", rise >= round(lim["pledge_rise_quarter_points"] * 100, 1), text):
+                        checks.append(text)
     ya = date(q.year - 1, q.month, q.day)
     if len(qs) >= 2:
         if ya not in good:
@@ -173,11 +179,13 @@ def ownership(ctx: AnalystContext) -> AnalystReport:
             if held and "promoter" in old:
                 ch = _pct(cur, "promoter") - _pct(old, "promoter")
                 feats["own_promoter_chg_1y"] = ch
-                if round(-ch * 100, 1) >= round(lim["promoter_fall_year_points"] * 100, 1):
-                    checks.append(f"Check: promoter holding fell {_pts(ch)} in a year (limit "
-                                  f"{lim['promoter_fall_year_points'] * 100:.0f} points).")
+                text = (f"Check: promoter holding fell {_pts(ch)} in a year (limit "
+                        f"{lim['promoter_fall_year_points'] * 100:.0f} points).")
+                if book.check("promoter_fall_year_points", f"Promoter holding fall since {ya}", -ch, "above", "points",
+                              round(-ch * 100, 1) >= round(lim["promoter_fall_year_points"] * 100, 1), text):
+                    checks.append(text)
     parts += checks
-    return _report(ctx, parts, gaps, feats, [(q, cur["total"]["filed"])])
+    return book.attach(_report(ctx, parts, gaps, feats, [(q, cur["total"]["filed"])]))
 
 
 def _report(ctx, parts, gaps, feats, used) -> AnalystReport:

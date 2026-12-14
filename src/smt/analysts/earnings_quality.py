@@ -23,7 +23,7 @@ from pathlib import Path
 
 from smt.analysts import adjustments as adj
 from smt.analysts import one_offs as oo
-from smt.analysts.base import AnalystContext
+from smt.analysts.base import AnalystContext, LimitBook
 from smt.analysts.valuation import _base, _month_end, _no_data, _report
 from smt.router import LENDER, REAL_ESTATE
 from smt.schema import AnalystReport
@@ -76,6 +76,7 @@ def earnings_quality(ctx: AnalystContext) -> AnalystReport:
         return _no_data(ctx, AID)
     st = load_limits()
     lim, label = st["limits"], st["label"]
+    book = LimitBook(st, SETTINGS)
     gaps, feats, parts, checks = list(b.gaps), {}, [b.st.describe()], []
     q = b.q
     prev_q = _month_end(q.year - 1, q.month)
@@ -99,12 +100,19 @@ def earnings_quality(ctx: AnalystContext) -> AnalystReport:
         if msg:
             checks.append(msg)
 
-    ratio_line("exceptional items", "exceptional_items", "eq_exceptional_share",
-               lambda x: (f"Check: exceptional items are {_pct(x)} of profit before tax, beyond {_pct(lim['exceptional_share'])} "
-                          "either way." if abs(x) > lim["exceptional_share"] else None))
-    ratio_line("other income", "other_income", "eq_other_income_share",
-               lambda x: (f"Check: other income is {_pct(x)} of profit before tax, above {_pct(lim['other_income_share'])}."
-                          if x > lim["other_income_share"] else None))
+    def exc_check(x):
+        text = (f"Check: exceptional items are {_pct(x)} of profit before tax, beyond {_pct(lim['exceptional_share'])} "
+                "either way.")
+        return text if book.check("exceptional_share", "Exceptional items / profit before tax (either sign)", abs(x),
+                                  "above", "pct", abs(x) > lim["exceptional_share"], text) else None
+
+    def oi_check(x):
+        text = f"Check: other income is {_pct(x)} of profit before tax, above {_pct(lim['other_income_share'])}."
+        return text if book.check("other_income_share", "Other income / profit before tax", x, "above", "pct",
+                                  x > lim["other_income_share"], text) else None
+
+    ratio_line("exceptional items", "exceptional_items", "eq_exceptional_share", exc_check)
+    ratio_line("other income", "other_income", "eq_other_income_share", oi_check)
     rows, any_rows = oo.load_one_offs(ctx.lake, ctx.instrument_id, ctx.as_of)
     mine = oo.adjust(None, rows, q, None).rows if any_rows else []
     in_oi = [r for r in mine if oo.cls(r) == "non_operating"
@@ -120,9 +128,12 @@ def earnings_quality(ctx: AnalystContext) -> AnalystReport:
                          f"tax (other income {oo.cr(oi_now)} - {oo.cr(out)} = {oo.cr(oi_now - out)}; profit before tax "
                          "unchanged); the other income Check uses this share.")
             checks[:] = [c for c in checks if not c.startswith("Check: other income is")]
-            if x > lim["other_income_share"]:
-                checks.append(f"Check: other income, leaving out non-operating items, is {_pct(x)} of profit before "
-                              f"tax, above {_pct(lim['other_income_share'])}.")
+            book.tests = [t for t in book.tests if t.name != "other_income_share"]  # the adjusted share replaces it
+            text = (f"Check: other income, leaving out non-operating items, is {_pct(x)} of profit before tax, above "
+                    f"{_pct(lim['other_income_share'])}.")
+            if book.check("other_income_share", "Other income leaving out non-operating items / profit before tax",
+                          x, "above", "pct", x > lim["other_income_share"], text):
+                checks.append(text)
     if mine:
         gross = sum(abs(r["value"]) for r in mine)
         x = share(gross, pbt)
@@ -132,9 +143,11 @@ def earnings_quality(ctx: AnalystContext) -> AnalystReport:
             feats["eq_one_off_share"] = x
             parts.append(f"Company-identified items (all three classes) {_pct(x)} of profit before tax (sum of the "
                          f"pre-tax amounts, either sign, {oo.cr(gross)}; {', '.join(r['entry_ref'] for r in mine)}).")
-            if x > lim["one_off_share"]:
-                checks.append(f"Check: company-identified items are {_pct(x)} of profit before tax, above "
-                              f"{_pct(lim['one_off_share'])}.")
+            text = (f"Check: company-identified items are {_pct(x)} of profit before tax, above "
+                    f"{_pct(lim['one_off_share'])}.")
+            if book.check("one_off_share", "Company-identified items (gross) / profit before tax", x, "above", "pct",
+                          x > lim["one_off_share"], text):
+                checks.append(text)
     tax_now, tax0 = share(ttm(q, "tax"), pbt), share(ttm(prev_q, "tax"), pbt0)
     std = st["context"]["standard_tax_rate"]
     if tax_now is None:
@@ -146,22 +159,27 @@ def earnings_quality(ctx: AnalystContext) -> AnalystReport:
         parts.append(f"Effective tax rate {_pct(tax_now)} (tax / profit before tax)"
                      + (f", a year earlier {_pct(tax0)}" if tax0 is not None else ", a year earlier: not loaded")
                      + f"; standard company rate about {std:.0%} (context, not verified).")
-        if outside(tax_now, lim["tax_rate_low"], lim["tax_rate_high"]):
-            checks.append(f"Check: effective tax rate {_pct(tax_now)} is outside {_pct(lim['tax_rate_low'])} to "
-                          f"{_pct(lim['tax_rate_high'])}.")
+        text = (f"Check: effective tax rate {_pct(tax_now)} is outside {_pct(lim['tax_rate_low'])} to "
+                f"{_pct(lim['tax_rate_high'])}.")
+        low = book.check("tax_rate_low", "Effective tax rate (low side)", tax_now, "below", "pct",
+                         outside(tax_now, lim["tax_rate_low"], None), text)
+        high = book.check("tax_rate_high", "Effective tax rate (high side)", tax_now, "above", "pct",
+                          outside(tax_now, None, lim["tax_rate_high"]), text)
+        if low or high:
+            checks.append(text)
 
     if b.st.label != LENDER:
-        _working_capital(ctx, b, lim, parts, gaps, feats, checks)
+        _working_capital(ctx, b, lim, parts, gaps, feats, checks, book)
     if b.st.label == REAL_ESTATE:
         parts.append("Real estate: revenue is lumpy (booked on handover), so these ratios swing from year to year.")
     parts += checks
     parts.append(NOT_DONE)
     gaps.append("forensic items not done: depreciation changes, revenue recognition, capitalised costs other than "
                 "borrowing costs (need more annual report notes)")
-    return _report(ctx, AID, " ".join(parts), b, gaps, feats)
+    return book.attach(_report(ctx, AID, " ".join(parts), b, gaps, feats))
 
 
-def _working_capital(ctx, b, lim, parts, gaps, feats, checks) -> None:
+def _working_capital(ctx, b, lim, parts, gaps, feats, checks, book=None) -> None:
     bs = b.fin.bs_dates()
     if not bs:
         parts.append("Working capital days: not computed (no balance sheet loaded).")
@@ -217,6 +235,11 @@ def _working_capital(ctx, b, lim, parts, gaps, feats, checks) -> None:
             gaps.append(f"{name} growth against revenue: not computed (needs the balance sheet and 12-month revenue a "
                         "year earlier)")
             continue
-        if faster(g, rg, lim["working_capital_gap"]):
-            checks.append(f"Check: {name} grew {_pct(g)} while 12-month revenue grew {_pct(rg)}, more than "
-                          f"{lim['working_capital_gap'] * 100:.0f} points faster.")
+        text = (f"Check: {name} grew {_pct(g)} while 12-month revenue grew {_pct(rg)}, more than "
+                f"{lim['working_capital_gap'] * 100:.0f} points faster.")
+        fired = faster(g, rg, lim["working_capital_gap"])
+        if book is not None:
+            book.check("working_capital_gap", f"{name[0].upper() + name[1:]} growth less revenue growth", g - rg,
+                       "above", "points", fired, text)
+        if fired:
+            checks.append(text)

@@ -246,6 +246,8 @@ def test_top_segment_limit_just_inside_and_outside(tmp_path, big, fires):
     r, feats = run(tmp_path, [filing(q, big + 300, segs) for q in FOUR])
     assert feats["bm_top_segment_share"] == pytest.approx(big / (big + 300))
     assert ("Check: the largest segment (Alpha)" in r.finding) is fires
+    t = next(x for x in r.limit_tests if x.name == "top_segment_share")
+    assert t.fired is fires and t.limit == 0.7 and (t.check in r.finding if fires else t.check is None)
 
 
 @pytest.mark.parametrize("lead,fires", [(80, False), (81, True)])

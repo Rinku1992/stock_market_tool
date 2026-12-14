@@ -57,7 +57,7 @@ def test_stock_page_equals_command_line_page_apart_from_the_header(env, tmp_path
     # second visit within 15 minutes: the stored page with "Built at" and a Rebuild button
     r2 = c.get("/stock/AAA", params={"as_of": str(D)})
     assert "Built at " in r2.text and ">Rebuild</button>" in r2.text and strip_bar(r2.text) == strip_bar(r.text)
-    r3 = c.get("/stock/AAA", params={"as_of": str(D), "rebuild": "1"})
+    r3 = c.post("/stock/AAA/rebuild", data={"as_of": str(D)})
     assert "Built at " not in r3.text and re.search(r"Built \d{4}", r3.text)
 
 
@@ -90,8 +90,12 @@ def test_portfolio_page(env):
 
 def test_future_as_of_refused(env):
     c, _, _ = env
-    for path in ("/", "/stock/AAA", "/portfolio", "/stock/AAA/case-against"):
-        r = c.get(path, params={"as_of": str(today_ist() + timedelta(days=1))})
+    future = str(today_ist() + timedelta(days=1))
+    for path in ("/", "/stock/AAA", "/portfolio"):
+        r = c.get(path, params={"as_of": future})
+        assert r.status_code == 400 and "is in the future" in r.text and r.headers["content-type"].startswith("text/plain")
+    for path in ("/stock/AAA/rebuild", "/portfolio/rebuild", "/stock/AAA/case-against/estimate"):
+        r = c.post(path, data={"as_of": future})
         assert r.status_code == 400 and "is in the future" in r.text and r.headers["content-type"].startswith("text/plain")
     r = c.get("/stock/AAA", params={"as_of": "12-12-2026"})
     assert r.status_code == 400 and "is not a date" in r.text
@@ -125,7 +129,7 @@ def test_no_holdings_is_plain_text(tmp_path):
 
 def test_case_against_never_runs_without_confirm(env):
     c, root, made = env
-    r = c.get("/stock/AAA/case-against", params={"as_of": str(D)})  # the confirm page: dry run only
+    r = c.post("/stock/AAA/case-against/estimate", data={"as_of": str(D)})  # the confirm page: dry run only
     assert r.status_code == 200 and made == []
     assert ("Estimated tokens" in r.text and ">Confirm</button>" in r.text) or "cannot run" in r.text
     assert not (root / "reports" / f"AAA_{D}.html").exists()  # the dry run writes no page
@@ -134,7 +138,7 @@ def test_case_against_never_runs_without_confirm(env):
         r = c.post("/stock/AAA/case-against", data=data)
         assert r.status_code == 403 and "Not run: no valid confirm" in r.text
     assert made == []
-    code = re.search(r"name='code' value='([^']+)'", c.get("/stock/AAA/case-against", params={"as_of": str(D)}).text)
+    code = re.search(r"name='code' value='([^']+)'", c.post("/stock/AAA/case-against/estimate", data={"as_of": str(D)}).text)
     if code is None:  # the fixture page has a review veto: nothing to confirm, and still no call
         assert made == []
         return
@@ -144,7 +148,7 @@ def test_case_against_never_runs_without_confirm(env):
 
 def test_confirm_runs_once_through_the_guard(env):
     c, _, made = env
-    page = c.get("/stock/AAA/case-against", params={"as_of": str(D)}).text
+    page = c.post("/stock/AAA/case-against/estimate", data={"as_of": str(D)}).text
     code = re.search(r"name='code' value='([^']+)'", page)
     if code is None:
         pytest.skip("fixture page has a review veto")
@@ -166,7 +170,7 @@ def test_dry_run_cache_hit_records_nothing_and_says_cache(env, monkeypatch):
     monkeypatch.setattr(FeatureStore, "cached_llm_response", lambda self, **k: '{"a": 1}')
     logged = []
     monkeypatch.setattr(FeatureStore, "log_llm_call", lambda self, **k: logged.append(k))
-    r = c.get("/stock/AAA/case-against", params={"as_of": str(D)})
+    r = c.post("/stock/AAA/case-against/estimate", data={"as_of": str(D)})
     assert "already in the cache: 0 tokens" in r.text and logged == [] and made == []
     del store
 
@@ -225,3 +229,23 @@ def test_sources_list_every_region_row_in_a_fixed_order(monkeypatch):
         monkeypatch.setattr(owner_review, "current_facts", lambda lake, iid, at, o=order: list(o))
         seen.append(rp.source_facts(L(), "I", D))
     assert [r["value"] for r in seen[0]] == [100.0, 200.0, 300.0] and seen[0] == seen[1]
+
+
+def test_rebuild_and_estimate_are_post_only_and_same_site(env):
+    c, root, made = env
+    c.get("/stock/AAA", params={"as_of": str(D)})
+    # the old GET forms do nothing any more: rebuild=1 is ignored (the page from memory), the estimate GET is refused
+    assert "Built at " in c.get("/stock/AAA", params={"as_of": str(D), "rebuild": "1"}).text
+    assert c.get("/stock/AAA/case-against/estimate", params={"as_of": str(D)}).status_code == 405
+    assert c.get("/portfolio/rebuild", params={"as_of": str(D)}).status_code == 405
+    page = c.get("/stock/AAA", params={"as_of": str(D)}).text
+    assert "method='post' action='/stock/AAA/rebuild'" in page and "method='post' action='/stock/AAA/case-against/estimate'" in page
+    for site in ("cross-site", "same-site"):
+        for path in ("/stock/AAA/rebuild", "/portfolio/rebuild", "/stock/AAA/case-against/estimate",
+                     "/stock/AAA/case-against"):
+            r = c.post(path, data={"as_of": str(D)}, headers={"sec-fetch-site": site})
+            assert r.status_code == 403 and "came from another site" in r.text
+    assert made == []
+    for site in ("same-origin", "none"):
+        r = c.post("/stock/AAA/rebuild", data={"as_of": str(D)}, headers={"sec-fetch-site": site})
+        assert r.status_code == 200 and "Built at " not in r.text

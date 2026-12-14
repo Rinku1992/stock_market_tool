@@ -12,7 +12,8 @@ Rules (DECISIONS.md, 12 Dec 2026):
 - A default page (case against not run) this app built for the same stock (or the portfolio) and as-of date in the
   last 15 minutes is shown again, with "Built at <time>" and a Rebuild button. Command-line pages and case-against
   pages are never reused.
-- Case against: GET shows a confirm page with the token estimate from the guard's dry run (DryRunClient: no API
+- Rebuild and the case-against estimate are POST only; a POST whose Sec-Fetch-Site header says another site is refused.
+- Case against: the estimate (POST) shows a confirm page with the token estimate from the guard's dry run (DryRunClient: no API
   client, nothing sent). Only a POST with the one-time code from that confirm page runs the reviewers, through
   llm.py and the budget guard. Codes are single use and expire after 10 minutes.
 - Errors are plain text with the reason, never a stack trace.
@@ -109,6 +110,16 @@ def create_app(lake_path: str | None = None, reports_dir: Path | None = None, db
     app = FastAPI(title="smt", docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=[HOST, "localhost"])
 
+    @app.middleware("http")
+    async def _same_site_posts_only(request: Request, call_next):
+        """A POST (Rebuild, estimate, Confirm) is refused when the browser says it came from another site. Browsers set
+        Sec-Fetch-Site; "same-origin" is this app, "none" is the owner typing or a bookmark. No header (an old browser or
+        a script on this computer) is let through: the Host check and the one-time code still apply."""
+        site = request.headers.get("sec-fetch-site")
+        if request.method == "POST" and site is not None and site not in ("same-origin", "none"):
+            return PlainTextResponse(f"Refused: this request came from another site (Sec-Fetch-Site: {site}).", 403)
+        return await call_next(request)
+
     @app.exception_handler(AppError)
     async def _app_error(request: Request, exc: AppError):
         return PlainTextResponse(str(exc), status_code=exc.status)
@@ -174,8 +185,8 @@ def create_app(lake_path: str | None = None, reports_dir: Path | None = None, db
         parts = [BAR_START, "<div class='appbar'>", f"<p class='built'>{e(header)}</p>",
                  f"<p><a href='/?as_of={as_of}'>Home</a> &middot; <a href='/portfolio?as_of={as_of}'>Portfolio</a></p>"]
         if rebuild:
-            parts.append(f"<form method='get' action='{e(rebuild)}'><input type='hidden' name='as_of' value='{as_of}'>"
-                         "<input type='hidden' name='rebuild' value='1'><button type='submit'>Rebuild</button></form>")
+            parts.append(f"<form method='post' action='{e(rebuild)}/rebuild'><input type='hidden' name='as_of' "
+                         f"value='{as_of}'><button type='submit'>Rebuild</button></form>")
         parts += [extra, "</div>", BAR_END]
         return "".join(parts)
 
@@ -183,7 +194,7 @@ def create_app(lake_path: str | None = None, reports_dir: Path | None = None, db
         return _page(text.replace("<body>", "<body>" + bar(header, as_of, rebuild, extra), 1))
 
     def ca_button(sym: str, as_of: date) -> str:
-        return (f"<form method='get' action='/stock/{quote(sym, safe='')}/case-against'>"
+        return (f"<form method='post' action='/stock/{quote(sym, safe='')}/case-against/estimate'>"
                 f"<input type='hidden' name='as_of' value='{as_of}'><button type='submit'>Case against</button></form>")
 
     # ------------------------------------------------------------ pages
@@ -212,7 +223,14 @@ def create_app(lake_path: str | None = None, reports_dir: Path | None = None, db
         return _page(_wrap("Stock reports", "".join(body)))
 
     @app.get("/stock/{symbol}", response_class=HTMLResponse)
-    def stock(symbol: str, as_of: str | None = None, rebuild: str | None = None):
+    def stock(symbol: str, as_of: str | None = None):
+        return _stock(symbol, as_of, False)
+
+    @app.post("/stock/{symbol}/rebuild", response_class=HTMLResponse)
+    def stock_rebuild(symbol: str, as_of: str = Form("")):
+        return _stock(symbol, as_of, True)
+
+    def _stock(symbol: str, as_of: str | None, rebuild: bool):
         d = parse_as_of(as_of)
         sym = symbol_ok(symbol)
         here, key = f"/stock/{quote(sym, safe='')}", ("stock", sym, d)
@@ -223,7 +241,14 @@ def create_app(lake_path: str | None = None, reports_dir: Path | None = None, db
         return show(text, f"Built {_fmt_time(t)}, as of {d}", d, here, ca_button(sym, d))
 
     @app.get("/portfolio", response_class=HTMLResponse)
-    def portfolio(as_of: str | None = None, rebuild: str | None = None):
+    def portfolio(as_of: str | None = None):
+        return _portfolio(as_of, False)
+
+    @app.post("/portfolio/rebuild", response_class=HTMLResponse)
+    def portfolio_rebuild(as_of: str = Form("")):
+        return _portfolio(as_of, True)
+
+    def _portfolio(as_of: str | None, rebuild: bool):
         d = parse_as_of(as_of)
         key = ("portfolio", "", d)
         got = None if rebuild else recent(key)
@@ -232,8 +257,8 @@ def create_app(lake_path: str | None = None, reports_dir: Path | None = None, db
         t, text = build(key, lambda: rp.make_portfolio_report(d, lake_path, reports_dir))
         return show(text, f"Built {_fmt_time(t)}, as of {d}", d, "/portfolio")
 
-    @app.get("/stock/{symbol}/case-against", response_class=HTMLResponse)
-    def case_against_confirm(symbol: str, as_of: str | None = None):
+    @app.post("/stock/{symbol}/case-against/estimate", response_class=HTMLResponse)
+    def case_against_confirm(symbol: str, as_of: str = Form("")):
         """The confirm page: the guard's dry run only. Nothing is sent from here."""
         d = parse_as_of(as_of)
         sym = symbol_ok(symbol)

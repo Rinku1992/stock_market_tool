@@ -56,6 +56,23 @@ class HorizonView(BaseModel):
     confidence: float = Field(ge=0, le=1)
 
 
+class LimitTest(BaseModel):
+    """One comparison of a figure with a limit from an assumptions limits file, exactly as the analyst's Check line
+    makes it (committees read these; nothing else changes). value and limit are in the analyst's own scale: fractions
+    for shares and points, times for "x" and "ratio"."""
+
+    name: str  # the limit's key in the file, e.g. net_debt_ebitda_max
+    label: str  # what the value is, e.g. "Net debt / EBITDA (lead view)"
+    value: float
+    limit: float
+    direction: Literal["above", "below"]  # which side of the limit fires the Check
+    unit: Literal["x", "ratio", "pct", "pct_signed", "points"]
+    fired: bool  # as the analyst decided it (its own comparison and rounding)
+    limits_file: str
+    version: str
+    check: str | None = None  # the exact Check line when fired
+
+
 class AnalystReport(BaseModel):
     analyst_id: str
     unit: str
@@ -67,6 +84,7 @@ class AnalystReport(BaseModel):
     views: list[HorizonView]
     could_not_check: list[str] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    limit_tests: list[LimitTest] = Field(default_factory=list)  # empty for analysts with no limits file
 
     @model_validator(mode="after")
     def _check(self) -> "AnalystReport":
