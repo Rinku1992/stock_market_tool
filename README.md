@@ -33,7 +33,7 @@ scoring engine and backtest are built. See the status table in the blueprint.
     python -m smt.web                 # then open http://127.0.0.1:8000/
     python -m smt.web --port 8001     # if port 8000 is taken by another program
 
-Type a symbol, pick the as-of date, open the stock page, the portfolio page or the sentinel page. These are the same pages as
+Type a symbol, pick the as-of date, open the stock page, the portfolio page, the sentinel page or the screen. These are the same pages as
 `python -m smt.report` (also written to reports/). A page built in the last 15 minutes is shown again with a
 Rebuild button. "Case against" first shows the token estimate; the LLM reviewers run only after Confirm.
 Only host 127.0.0.1 is allowed. The app never calls Kite: holdings come from the stored data.
@@ -48,6 +48,16 @@ closer, call changes, portfolio limits breached or cleared, newly refused stocks
 and your latest thesis. The first run records a baseline. Writes reports/sentinel_<date>.md and .html; the web app
 shows the same page at /sentinel (the page stores no run). If prices are too old, it stops and stores nothing:
 update prices first.
+
+## Universe screen (on demand)
+
+    python -m smt.scan --as-of 2026-11-13               # every Nifty 100 member on stored data, no LLM
+    python -m smt.scan --index NIFTY100 --full TCS      # also give TCS the full engine run
+
+For each member: data grade (grade C is listed with its reason, not scanned), stock type, fired Check lines, items
+near a limit, missing data. Sorted by grade, then Checks, then near items. A screen, not a recommendation: no score.
+Holdings get the full engine run, the rest a quick code-only run; the plan (count, measured time, 0 tokens) is
+printed first. Writes reports/scan_<date>.md and .html; the web app shows it at /scan.
 
 ## Kite data (run on your own machine)
 

@@ -63,8 +63,25 @@ def test_near_limit_both_ways_and_fired_is_a_risk():
 
 
 def test_exactly_ten_percent_is_near_and_just_past_is_not():
-    c = by(cm.committees(state([rep("credit", "x 1.", [lt("a", 0.9, 1.0), lt("b", 0.8999, 1.0)])])), "mid")
+    # as printed (16 Dec 2026, shared with the sentinel): 0.8999 is 10.01% away, printed 10.0%: near; 0.8994 is
+    # 10.06%, printed 10.1%: not near
+    c = by(cm.committees(state([rep("credit", "x 1.", [lt("a", 0.9, 1.0), lt("b", 0.8994, 1.0)])])), "mid")
     assert len(c.near) == 1 and c.near[0].startswith("a 90.0% against limit 100%")
+
+
+def test_committees_and_sentinel_share_one_near_rule():
+    """Same label, same number: 1.0 - 0.89995 = 10.005% from the limit, printed 10.0%: near for both."""
+    from smt import sentinel as sn
+
+    t = lt("x_max", 0.89995, 1.0)
+    assert cm.distance(t) > 0.10 and f"{cm.distance(t):.1%}" == "10.0%"
+    assert cm.near_distance(t, 0.10) is not None
+    c = by(cm.committees(state([rep("credit", "x 1.", [t])])), "mid")
+    assert len(c.near) == 1 and "(10.0% below the limit" in c.near[0]
+    assert sn._near({"analyst": "credit", **t.model_dump()}, 0.10) is not None  # the sentinel agrees
+    assert cm.near_distance(lt("y", 0.8988, 1.0), 0.10) is None  # 10.12%, printed 10.1%
+    # 2.0 points closer, as printed: 2.3% to 0.3% is 1.9999... in floats
+    assert cm.points_closer(0.023, 0.003) == 2.0 and cm.points_closer(0.023, 0.0035) == 1.9
 
 
 def test_short_horizon_keeps_only_the_credit_liquidity_line():

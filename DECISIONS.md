@@ -1958,3 +1958,48 @@ Newest at the bottom. One entry per choice, with the reason.
      Lines are now counted per key. Test.
   6. RISK, fixed: a GET of /sentinel overwrote the command line's reports/sentinel_<date> page; the web page now writes
      sentinel_<date>_view. Test.
+
+
+## Depth controller and universe quick scan (16 Dec 2026)
+
+- **Step 0: one near-limit rule.** `committees.tenths`, `is_near`, `near_distance` and `points_closer` compare
+  distances in tenths of a point, as printed ("10.0%"). The committees, the sentinel and the scan all use them, so
+  the same label always gives the same answer. One existing edge moved: a test 10.01% from its limit
+  prints 10.0% and is now near in the committees too (it was not, by the raw float); the committee test now uses
+  10.06% (prints 10.1%) as its "just past" case. Tests at exactly 10.0% (10.005%) and at 2.0 points (2.3% to 0.3%).
+- **Stored universe (16 Dec 2026).** index_members: IDX:NIFTY100 only, 100 members, latest valid_from 13 Nov 2026.
+  Of the 100: prices 100 (latest close 13 Nov 2026 for all), financials 4, segment values 2, annual report facts 2,
+  shareholding 0, promises 0. No analyst calls an LLM at run time (LLM work is stored beforehand with quotes checked):
+  prices only: price_structure, momentum, liquidity, market_beta; stored filings and facts: business_model,
+  financial_trend, earnings_power, capital_allocation, credit, earnings_quality, forensic_notes, capital_returns,
+  relative_valuation, reverse_valuation (plus the owner's cost of capital inputs), say_do (stored promises), ownership
+  (stored shareholding). The portfolio analysts need holdings; the other desks are placeholders.
+- **Depth controller** (`smt.depth`, rules `assumptions/depth_rules.json` v2026-12-16, starting values). quick = data
+  office, router, then the analysts listed in the rules, called directly on stored data. No desk leads, review or
+  scoring run at quick depth. The client handed to them is `NoLLM`, which raises on any request, so an LLM call stops
+  the run. Only code analysts from the desk registry are allowed (not the portfolio desk, not placeholders), and the
+  rules file is checked on load. full = `smt.graph.run` with llm=None, for holdings (holdings stored on or before the
+  date) and stocks named with --full. The case against is never started (it keeps its own confirm). Plan: the first
+  `timing_sample` (3) stocks of each depth run first and are timed. The plan (stocks per depth, seconds each, expected
+  total, tokens 0) is printed before the rest. The measured runs are kept, not run twice.
+- **Quick scan** (`python -m smt.scan [--index NIFTY100] [--as-of DATE] [--full SYMBOL ...]`). Members are those of
+  the stored lists on the date (`members_asof`: valid_from on or before it, not ended by it); a date before the first
+  stored list gives no members and says so (never today's list for the past). Per stock: data office grade (C: listed
+  with the reason, not scanned), stock type, fired Check lines (the page's CHECK_LINE), near-limit items (the shared
+  rule, the committees' near_share), and missing data: the grade reasons that are not grade A, plus the scoring
+  engine's price block. Sorted by grade, then fired Checks (most first), then near items (most first), then symbol.
+  There is no score and no ranking by quality. Header: "Screen, not a recommendation. Weights are 0." It says
+  otherwise if any desk or verdict weight is not 0. Each row links to /stock/SYMBOL?as_of=. Holdings outside the index
+  are not added; they are on the portfolio page.
+- **check_words.** The owner's header contains the banned word "recommend". `report.DISCLAIMERS` holds that exact
+  sentence, "Screen, not a recommendation.", and check_words masks only that exact sentence (tested: "We recommend
+  this." still fails).
+- **Web page** /scan?as_of=&index= (GET builds, as the other pages do; Rebuild by POST). It stores nothing in the lake
+  (tested: no new dataset folder). It writes reports/scan_<date>.md and .html, the same files as the command line.
+- **Real run as of 13 Nov 2026** (prices not refreshed): plan quick 94 at 1.42 s, full 6 at 2.04 s, expected 145 s,
+  0 tokens. Run time 126 s. 100 scanned, 0 grade C (all prices current on that date; no filings only lowers to B).
+  TITAN 9 fired Checks, TMPV 3, the rest 0. Most members have no filings, so the type is "unknown" and the missing
+  data is "fundamentals: grade C, no results filings loaded".
+- **Open.** Quick is only about 30% faster than full (1.4 s against 2.0 s per stock), so most of the time goes into
+  the analysts themselves (for example momentum ranks the whole loaded universe on every call). Worth making faster
+  before a larger universe. The depth rules are starting values.

@@ -25,3 +25,17 @@ def symbol_to_isin(lake: Lake) -> dict[str, str]:
         if sym:
             known[sym.upper()] = isin
     return known
+
+
+def members_asof(lake: Lake, index_id: str, as_of) -> list[tuple[str, str | None]]:
+    """(ISIN, symbol) of the members on as_of: valid_from on or before it and not ended by it. Only the stored lists
+    count, so a date before the first stored list gives no members (never today's list used for the past)."""
+    if not lake.has("index_members"):
+        return []
+    src = lake.read_sql("index_members")
+    return lake.query(
+        f"""SELECT DISTINCT instrument_id, source_ref FROM {src}
+            WHERE index_id = ? AND valid_from <= ? AND (valid_to IS NULL OR valid_to > ?)
+            ORDER BY source_ref, instrument_id""",
+        [index_id, as_of, as_of],
+    )

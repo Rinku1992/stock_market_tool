@@ -33,7 +33,7 @@ from pathlib import Path
 
 from smt.calls import (IST, CallRecord, RecordRefused, call_rows, check_committed, check_record_time, code_version,
                        recorded_ids, stale_prices)
-from smt.committees import CHECK_LINE, distance, fmt, load_map
+from smt.committees import CHECK_LINE, distance, fmt, is_near, load_map, points_closer
 from smt.data.adapter import ingest
 from smt.data.lake import Lake
 from smt.schema import AnalystReport, DataGrade, LimitTest
@@ -163,14 +163,9 @@ def _ckey(analyst: str, line: str, tests: list[dict], by_test: bool) -> tuple:
     return ("test",) + _tkey(t) if t else ("line", analyst, _NUM.sub("#", line))
 
 
-def _tenths(x: float) -> int:
-    """A share in tenths of a point, as printed with one decimal (12 Dec 2026 lesson: compare what is printed)."""
-    return round(x * 1000)
-
-
 def _near(t: dict | None, share: float) -> float | None:
     d = _dist(t) if t else None
-    return d if d is not None and _tenths(d) <= _tenths(share) else None
+    return d if is_near(d, share) else None
 
 
 def _group(checks: list[tuple[str, str]], tests: list[dict], by_test: bool) -> dict[tuple, list[tuple[str, str]]]:
@@ -239,11 +234,11 @@ def _near_alerts(nk: dict, pk: dict, d1: date, d2: date, share: float) -> list[s
             out.append(f"Near a limit, new: {head}; before: not tested ({d1})")
         elif b["fired"]:
             continue  # the cleared Check says it
-        elif db is None or _tenths(db) > _tenths(share):
+        elif not is_near(db, share):
             out.append(f"Near a limit, new: {head}; before: {_val(b)}, {db:.1%} from it ({d1})" if db is not None
                        else f"Near a limit, new: {head}; before: {_val(b)} ({d1})")
-        elif _tenths(db) - _tenths(dn) >= round(CLOSER_POINTS * 10):
-            out.append(f"Near a limit, {(_tenths(db) - _tenths(dn)) / 10:.1f} points closer: {head}; before: "
+        elif points_closer(db, dn) >= CLOSER_POINTS:
+            out.append(f"Near a limit, {points_closer(db, dn):.1f} points closer: {head}; before: "
                        f"{_val(b)}, {db:.1%} from it ({d1})")
     return out
 

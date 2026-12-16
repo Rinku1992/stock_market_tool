@@ -1,0 +1,10 @@
+{
+  "version": "2026-12-16",
+  "status": "starting values (owner may change); DECISIONS.md, 16 Dec 2026",
+  "full_for": ["holdings", "named"],
+  "quick_analysts": ["price_structure", "momentum", "liquidity", "market_beta", "ownership",
+                     "business_model", "financial_trend", "earnings_power", "capital_allocation", "credit",
+                     "earnings_quality", "forensic_notes", "capital_returns", "relative_valuation",
+                     "reverse_valuation", "say_do"],
+  "timing_sample": 3
+}
