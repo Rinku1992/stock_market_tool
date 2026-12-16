@@ -1891,3 +1891,70 @@ Newest at the bottom. One entry per choice, with the reason.
   4. RISK, fixed: a key figure could split or cut a filing quote, leaving an open quote mark that check_words does not
      mask (a company's "Fair value ..." would have stopped the page). Sentences are split with quotes kept whole, and a
      cut never leaves a quote open. Test.
+
+
+## Sentinel part 1 (16 Dec 2026)
+
+- **What.** `python -m smt.sentinel [--as-of DATE]` (`smt.sentinel`, code only, no LLM): on demand only, no schedule,
+  no notifications. For every holding stored in the lake as of the date (`get_book`: covered and not covered; no Kite
+  call), the engine runs as of the date and is compared with the last stored run of the same stock strictly before
+  the date. Output: a terminal summary (holdings with alerts first), reports/sentinel_<date>.md and .html (not in git;
+  check_words on both), and the web page `/sentinel?as_of=` with the same content.
+- **What `calls` stores (checked first).** One row per stock, source (analyst, desk, verdict) and horizon, with the full
+  report as JSON; written only today after 15:30 with committed code and current prices; refused stocks never.
+  Limit tests sit only inside the analyst rows' report_json (since 14 Dec; the one recorded day, 13 Nov, has none);
+  committee blocks and refusals are not stored. **Smallest addition:** a new dataset `sentinel_runs` (as_of,
+  instrument_id, symbol, code_version, refused_reason nullable, snapshot_json: calls by horizon, Check lines, limit
+  tests, committee blocks; published_at = run time; key as_of, instrument_id, published_at). Nothing in `calls`
+  changes. Every stored sentinel run goes there; `calls` rows are written too only when record.py's own checks pass
+  (same functions: today after the close, committed code, every holding's price current; a holding already recorded
+  today is skipped; a refused one is not a call).
+- **The earlier run.** The newer of the latest sentinel run and the latest recorded call day before the date; on the
+  same date the sentinel run (it holds refusals and committees). From `calls`, Check lines and limit tests are read back
+  from each analyst's report_json, and calls from the verdict rows. "Before DATE" is strict, so running twice on one
+  date compares both times with the same earlier run.
+- **Alerts.** Each line gives both values and both dates.
+  - Check fired / cleared: a Check line that has a limit test is matched by its test (analyst, limit name, label), so
+    a moving figure is not a new Check; any other by its words with the numbers masked. Values from the tests.
+  - Near a limit: the committees' distance (relative to the limit) and near_share (10%, committee_map.json). New = now
+    within 10% and before further away or not tested; closer = within 10% both times and 2 points or more closer,
+    compared on points rounded to one decimal as printed (the 12 Dec float lesson); a test that fired before and not
+    now is said by the cleared Check only.
+  - Call change on any horizon (consider / avoid / no call).
+  - Portfolio limits: position_size's limit tests (single stock, the holding's sector, top five), once each across
+    holdings, breached or cleared and near-limit moves; listed apart from the holdings.
+  - Refused now and not before, with the engine's reason; "no longer refused" is also said.
+- **No earlier run:** "baseline recorded (no earlier run)", never "no change"; the portfolio section says the same.
+  **Code version:** when the two runs differ, every alert line ends "[code version differs: <old> on <date>, <new> on
+  <date>]".
+- **Thesis.** The latest thesis known at the date (`analysts.portfolio.latest_thesis`, same as the thesis tracker),
+  shown beside the alerts in curly quotes, as the owner's own words: check_words leaves quoted words out, so a thesis
+  that says "buy" does not stop the page. None: "no thesis written".
+- **Stale prices.** If the engine refuses on price age for any holding (data office price grade C with a stored close,
+  or a call blocked because the latest close is more than 7 days old or older than the Nifty 50's), the run stops
+  before anything is compared, stored or written, with the reason and the latest close date, grouped by date. Both
+  count: a blocked call would otherwise show as a false call change. A holding with no stored price at all is an
+  ordinary refusal, not a stop.
+- **Web page.** GET builds as the other pages do (15-minute reuse, Rebuild by POST), but it stores no run: a page view
+  never writes to the lake, so a cross-site GET cannot change the baseline. The page says "nothing stored" and, with
+  no earlier run, "baseline not recorded from the web page". Stale prices give a plain 409 message. Its files are
+  reports/sentinel_<date>_view.md and .html, so a page view never replaces the command line's page of a stored run.
+- **Real run (16 Dec 2026).** Stopped: all 21 holdings refused on price age, latest stored close 13 Nov 2026 (33 days
+  old). Nothing stored, no page written. Prices are the owner's step (update-prices); no tokens spent.
+- **Open.** The alert rules (10%, 2 points) are starting values; no backtest says which changes matter.
+- **Red team (16 Dec 2026): one BLOCK and five RISK items, all fixed.**
+  1. BLOCK, fixed: against the 13 Nov calls day (no limit tests in report_json) the same Check would print both
+     "fired" and "cleared", every near item "new", every portfolio limit over its line "breached". A snapshot now
+     records whether limit tests were stored; when either run has none, Checks are matched by their words on both
+     sides, near-limit items and portfolio limits are not compared, and the page says so. Test.
+  2. RISK, fixed: against a refused earlier run every Check printed "before: not fired". Now one line, "No longer
+     refused", saying the earlier run checked nothing. Test.
+  3. RISK, fixed: a holding refused now printed its portfolio limit as cleared. Portfolio limits are compared only for
+     holdings whose two runs both checked the stock and stored limit tests. Test.
+  4. RISK, fixed: the 2-point and 10% boundaries compared floats (2.3 - 0.3 = 1.999...; 0.1000000009 printed 10.0%).
+     Both now compare tenths of a point, as printed. (committees.distance keeps its own raw comparison, unchanged.)
+     Test.
+  5. RISK, fixed: two Check lines with the same words but different numbers collapsed into one key, losing an alert.
+     Lines are now counted per key. Test.
+  6. RISK, fixed: a GET of /sentinel overwrote the command line's reports/sentinel_<date> page; the web page now writes
+     sentinel_<date>_view. Test.
