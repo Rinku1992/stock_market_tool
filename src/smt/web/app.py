@@ -3,7 +3,8 @@
     python -m smt.web                  (http://127.0.0.1:8000; any other host is refused)
 
 Pages are built on the server by the same functions as `python -m smt.report` (make_report, make_portfolio_report)
-and `python -m smt.sentinel` (make_sentinel_report, which stores no run when called from the app)
+and `python -m smt.sentinel` (make_sentinel_report, which stores no run when called from the app) and `python -m smt.scan`
+(make_scan_report, the universe screen; stores nothing)
 and written to reports/ as today; the app shows the written HTML file with one bar added after <body>: the header
 line "Built <time IST>, as of <date>", links, and buttons. Nothing else on the page differs from the command line.
 
@@ -185,7 +186,7 @@ def create_app(lake_path: str | None = None, reports_dir: Path | None = None, db
         e = html.escape
         parts = [BAR_START, "<div class='appbar'>", f"<p class='built'>{e(header)}</p>",
                  f"<p><a href='/?as_of={as_of}'>Home</a> &middot; <a href='/portfolio?as_of={as_of}'>Portfolio</a> &middot; "
-                 f"<a href='/sentinel?as_of={as_of}'>Sentinel</a></p>"]
+                 f"<a href='/sentinel?as_of={as_of}'>Sentinel</a> &middot; <a href='/scan?as_of={as_of}'>Screen</a></p>"]
         if rebuild:
             parts.append(f"<form method='post' action='{e(rebuild)}/rebuild'><input type='hidden' name='as_of' "
                          f"value='{as_of}'><button type='submit'>Rebuild</button></form>")
@@ -212,7 +213,7 @@ def create_app(lake_path: str | None = None, reports_dir: Path | None = None, db
                 f"<label>As of <input type='date' name='as_of' value='{d}' max='{today_ist()}'></label> ",
                 "<button type='submit'>Find</button></form>",
                 f"<p><a href='/portfolio?as_of={d}'>Portfolio page</a> &middot; "
-                f"<a href='/sentinel?as_of={d}'>Sentinel</a></p>"]
+                f"<a href='/sentinel?as_of={d}'>Sentinel</a> &middot; <a href='/scan?as_of={d}'>Screen</a></p>"]
         if q.strip():
             hits = matches(q, syms, nm)
             if hits:
@@ -259,6 +260,30 @@ def create_app(lake_path: str | None = None, reports_dir: Path | None = None, db
             return show(got[1], f"Built at {_fmt_time(got[0])}, as of {d}", d, "/portfolio")
         t, text = build(key, lambda: rp.make_portfolio_report(d, lake_path, reports_dir))
         return show(text, f"Built {_fmt_time(t)}, as of {d}", d, "/portfolio")
+
+    @app.get("/scan", response_class=HTMLResponse)
+    def scan(as_of: str | None = None, index: str = "NIFTY100"):
+        return _scan(as_of, index, False)
+
+    @app.post("/scan/rebuild", response_class=HTMLResponse)
+    def scan_rebuild(as_of: str = Form(""), index: str = Form("NIFTY100")):
+        return _scan(as_of, index, True)
+
+    def _scan(as_of: str | None, index: str, rebuild: bool):
+        """The same page as python -m smt.scan (code only, stores nothing in the lake), built on a GET as the other
+        pages are."""
+        from smt.scan import index_id_of, make_scan_report
+
+        d = parse_as_of(as_of)
+        if not re.match(r"^(IDX:)?[A-Za-z0-9_]{1,30}$", index):
+            raise AppError(f"{index!r} is not an index name.", 404)
+        idx = index_id_of(index)
+        key = ("scan", idx, d)
+        got = None if rebuild else recent(key)
+        if got is not None:
+            return show(got[1], f"Built at {_fmt_time(got[0])}, as of {d}", d, "/scan")
+        t, text = build(key, lambda: make_scan_report(d, lake_path, reports_dir, idx, on_plan=lambda _: None)[:3])
+        return show(text, f"Built {_fmt_time(t)}, as of {d}", d, "/scan")
 
     @app.get("/sentinel", response_class=HTMLResponse)
     def sentinel(as_of: str | None = None):

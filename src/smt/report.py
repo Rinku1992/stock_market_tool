@@ -772,12 +772,16 @@ def to_html(p: Page) -> str:
 
 
 FILING_QUOTE = re.compile(r"“[^”]*”")  # a company's own words from a filing, checked word for word (one_offs.short_quote)
+# fixed disclaimers that name a banned word only to deny it (owner's wording, 16 Dec 2026); matched exactly
+DISCLAIMERS = ("Screen, not a recommendation.",)
 
 
 def check_words(text: str) -> None:
     """Verdict words never appear in the engine's own text. A filing quote in curly quotes is left out of the check:
     it is the company's wording (e.g. a P&L line "Fair value change of put option liability"), not ours."""
     text = FILING_QUOTE.sub(lambda m: "“" + "x" * (len(m.group(0)) - 2) + "”", text)
+    for d in DISCLAIMERS:
+        text = text.replace(d, "x" * len(d))
     m = BANNED.search(text)
     if m:
         raise ValueError(f"banned word on the page: {m.group(0)!r} near {text[max(0, m.start() - 60):m.end() + 60]!r}")

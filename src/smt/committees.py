@@ -102,6 +102,28 @@ def distance(t: LimitTest) -> float | None:
     return gap / abs(t.limit) if gap >= 0 else None
 
 
+def tenths(x: float) -> int:
+    """A share in tenths of a point, as printed with one decimal ("10.0%"): every near-limit rule compares these, so
+    the committees, the sentinel and the scan always agree with what the page prints (12 Dec 2026 float lesson)."""
+    return round(x * 1000)
+
+
+def is_near(d: float | None, share: float) -> bool:
+    """Within share of the limit, as printed: 10.0% counts, 10.1% does not."""
+    return d is not None and tenths(d) <= tenths(share)
+
+
+def near_distance(t: LimitTest, share: float) -> float | None:
+    """The distance of a test that did not fire, when it is near its limit (as printed); else None."""
+    d = distance(t)
+    return d if is_near(d, share) else None
+
+
+def points_closer(before: float, now: float) -> float:
+    """How many points (one decimal, as printed) a near item moved towards its limit."""
+    return (tenths(before) - tenths(now)) / 10
+
+
 def near_text(t: LimitTest, d: float) -> str:
     side = "below" if t.direction == "above" else "above"
     return (f"{t.label} {fmt(t.value, t.unit)} against limit {_num(fmt(t.limit, t.unit, signed=False))} "
@@ -194,8 +216,8 @@ def committees(state: dict, m: dict | None = None) -> list[Committee]:
             for t in r.limit_tests:
                 if limits is not None and t.name not in limits:
                     continue
-                d = distance(t)
-                if d is not None and d <= m["near_share"]:
+                d = near_distance(t, m["near_share"])
+                if d is not None:
                     near.append((d, near_text(t, d)))
             if limits is None:  # missing inputs; "direction rule" lines are about rules, not inputs
                 missing += [g if g.startswith(aid + ":") else f"{aid}: {g}" for g in r.could_not_check
