@@ -32,6 +32,30 @@
       "what_was_read": "Unclear, so not allowed: robots.txt is not served as a text file (the address returns the site's 16,612-byte JavaScript home page, HTTP 200, text/html), and /termsofuse.html redirects to /termsofuse, which returns the same JavaScript page with no terms text readable without running scripts. Neither robots.txt nor the terms could be read. Shareholding patterns come from the owner's downloads.",
       "checked_on": "2026-12-12",
       "checked_by": "Claude (ownership task), five requests at least 5 seconds apart"
+    },
+    "dalalos.in": {
+      "terms_url": "https://dalalos.in/terms",
+      "robots_url": "https://dalalos.in/robots.txt",
+      "allowed": "yes",
+      "what_was_read": "robots.txt (HTTP 200): 'User-Agent: * Allow: /' with /briefs/ and /screens/ disallowed; 'Content-Signal: ai-train=yes, search=yes, ai-input=yes'. Terms of Service (last updated 16 December 2026) cover the website, MCP server and REST API: 'You may use DalalOS's output for your own private research'; 'You may store raw responses, historical financial statements and source-document links locally for as long as you need them'; 'If your subscription ends... We impose no deletion or purge requirement'; 'Comparing DalalOS against other vendors to decide what to buy is not this, and is always fine'. Forbidden: redistribution, public display (except Business+), and 'Scrape, crawl, or make automated bulk requests against DalalOS outside normal MCP-client or API use'. So: the website pages only for reading docs and terms; data only through the REST API with an API key, within plan limits. Note: 'DalalOS holds no licence from NSE, BSE or any index provider': not a licensed vendor, so its data keeps the lower trust tag and is cross-checked.",
+      "checked_on": "2026-12-16",
+      "checked_by": "Claude (data feed evaluation), six requests at least 5 seconds apart"
+    },
+    "mcp.dalalos.in": {
+      "terms_url": "https://dalalos.in/terms",
+      "robots_url": "https://mcp.dalalos.in/robots.txt",
+      "allowed": "yes",
+      "what_was_read": "The DalalOS REST API host (base URL https://mcp.dalalos.in/v1). robots.txt returns HTTP 404 (none). The API is governed by the dalalos.in Terms of Service (see that entry): internal use and local storage allowed, within the plan's rate limits (Free: 50 REST credits a month, 10 requests a minute, 2 concurrent, 3 years of history). The OpenAPI document https://mcp.dalalos.in/v1/openapi.json needs no key; data routes need 'Authorization: Bearer <key>' (401 without). Keys are read from .env only.",
+      "checked_on": "2026-12-16",
+      "checked_by": "Claude (data feed evaluation), two requests at least 5 seconds apart"
+    },
+    "financialfilings.com": {
+      "terms_url": "https://financialfilings.com/api-terms/",
+      "robots_url": "https://financialfilings.com/robots.txt",
+      "allowed": "no",
+      "what_was_read": "robots.txt (HTTP 200): 'User-agent: *' allowed except /admin/, /accounts/ and search and dynamic paths; 'Content-Signal: search=yes, ai-input=yes, ai-train=no'. API Terms v1.3 and Terms of Service (FINANCIALREPORTS PTE. LTD., Singapore): personal or internal use is licensed, but 'You may keep internal copies of Data reasonably necessary for a specific analysis or internal tool while your account is active'; on cancellation 'You must delete retained copies of the Data from your systems within 30 days'; and a self-serve account must not 'bulk download, export, or systematically extract all or a substantial part of the Data... or build or maintain a copy'. Our lake keeps raw payloads permanently (append-only), so the terms forbid our use: not allowed. Pages read by hand for this evaluation only (www.financialfilings.com redirects here).",
+      "checked_on": "2026-12-16",
+      "checked_by": "Claude (data feed evaluation), six requests at least 5 seconds apart"
     }
   }
 }
