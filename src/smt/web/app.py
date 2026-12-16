@@ -3,6 +3,7 @@
     python -m smt.web                  (http://127.0.0.1:8000; any other host is refused)
 
 Pages are built on the server by the same functions as `python -m smt.report` (make_report, make_portfolio_report)
+and `python -m smt.sentinel` (make_sentinel_report, which stores no run when called from the app)
 and written to reports/ as today; the app shows the written HTML file with one bar added after <body>: the header
 line "Built <time IST>, as of <date>", links, and buttons. Nothing else on the page differs from the command line.
 
@@ -183,7 +184,8 @@ def create_app(lake_path: str | None = None, reports_dir: Path | None = None, db
     def bar(header: str, as_of: date, rebuild: str | None = None, extra: str = "") -> str:
         e = html.escape
         parts = [BAR_START, "<div class='appbar'>", f"<p class='built'>{e(header)}</p>",
-                 f"<p><a href='/?as_of={as_of}'>Home</a> &middot; <a href='/portfolio?as_of={as_of}'>Portfolio</a></p>"]
+                 f"<p><a href='/?as_of={as_of}'>Home</a> &middot; <a href='/portfolio?as_of={as_of}'>Portfolio</a> &middot; "
+                 f"<a href='/sentinel?as_of={as_of}'>Sentinel</a></p>"]
         if rebuild:
             parts.append(f"<form method='post' action='{e(rebuild)}/rebuild'><input type='hidden' name='as_of' "
                          f"value='{as_of}'><button type='submit'>Rebuild</button></form>")
@@ -209,7 +211,8 @@ def create_app(lake_path: str | None = None, reports_dir: Path | None = None, db
                 f"<label>Symbol or name <input name='q' value='{e(q)}' autofocus></label> ",
                 f"<label>As of <input type='date' name='as_of' value='{d}' max='{today_ist()}'></label> ",
                 "<button type='submit'>Find</button></form>",
-                f"<p><a href='/portfolio?as_of={d}'>Portfolio page</a></p>"]
+                f"<p><a href='/portfolio?as_of={d}'>Portfolio page</a> &middot; "
+                f"<a href='/sentinel?as_of={d}'>Sentinel</a></p>"]
         if q.strip():
             hits = matches(q, syms, nm)
             if hits:
@@ -256,6 +259,27 @@ def create_app(lake_path: str | None = None, reports_dir: Path | None = None, db
             return show(got[1], f"Built at {_fmt_time(got[0])}, as of {d}", d, "/portfolio")
         t, text = build(key, lambda: rp.make_portfolio_report(d, lake_path, reports_dir))
         return show(text, f"Built {_fmt_time(t)}, as of {d}", d, "/portfolio")
+
+    @app.get("/sentinel", response_class=HTMLResponse)
+    def sentinel(as_of: str | None = None):
+        return _sentinel(as_of, False)
+
+    @app.post("/sentinel/rebuild", response_class=HTMLResponse)
+    def sentinel_rebuild(as_of: str = Form("")):
+        return _sentinel(as_of, True)
+
+    def _sentinel(as_of: str | None, rebuild: bool):
+        """The same page as python -m smt.sentinel, built on a GET as the other pages are; it stores no run (a page
+        view never writes to the lake), so the comparison is with the last run stored by the command line."""
+        from smt.sentinel import make_sentinel_report
+
+        d = parse_as_of(as_of)
+        key = ("sentinel", "", d)
+        got = None if rebuild else recent(key)
+        if got is not None:
+            return show(got[1], f"Built at {_fmt_time(got[0])}, as of {d}", d, "/sentinel")
+        t, text = build(key, lambda: make_sentinel_report(d, lake_path, reports_dir, store=False))
+        return show(text, f"Built {_fmt_time(t)}, as of {d}", d, "/sentinel")
 
     @app.post("/stock/{symbol}/case-against/estimate", response_class=HTMLResponse)
     def case_against_confirm(symbol: str, as_of: str = Form("")):
@@ -342,8 +366,13 @@ def _claude_client(store):
 
 
 def _run(fn):
-    """Engine errors become plain-text answers (make_report and make_portfolio_report stop with SystemExit)."""
+    """Engine errors become plain-text answers (make_report and make_portfolio_report stop with SystemExit; the sentinel
+    stops with SentinelStopped on stale prices)."""
+    from smt.sentinel import SentinelStopped
+
     try:
         return fn()
+    except SentinelStopped as e:
+        raise AppError(f"Not built: {e}", 409)
     except SystemExit as e:
         raise AppError(f"Not built: {e.code if e.code is not None else 'stopped'}", 404)

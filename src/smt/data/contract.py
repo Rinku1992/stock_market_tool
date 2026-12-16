@@ -382,8 +382,27 @@ THESES = Dataset(
     key=("instrument_id", "published_at"),
 )
 
+# Sentinel runs (14 Dec 2026 design; added 16 Dec 2026): what the engine said about a holding on one run of
+# python -m smt.sentinel, at any time of day (calls only takes runs after the close). snapshot_json holds the calls by
+# horizon, the Check lines, the limit tests and the committee blocks; refused_reason is set when the data office refused.
+# published_at = when the run was made. Nothing in "calls" changes.
+SENTINEL_RUNS = Dataset(
+    name="sentinel_runs",
+    version=1,
+    fields=(
+        _f("as_of", pa.date32()),  # the date the engine ran as of
+        _f("instrument_id", pa.string()),
+        _f("symbol", pa.string()),
+        _f("code_version", pa.string()),  # git commit, "-dirty" if the code had uncommitted changes
+        _f("refused_reason", pa.string(), required=False),  # the data office's refusal, if any
+        _f("snapshot_json", pa.string()),
+    ),
+    key=("as_of", "instrument_id", "published_at"),
+    partition_by="as_of",
+)
+
 DATASETS: dict[str, Dataset] = {
     d.name: d
     for d in (INSTRUMENTS, PRICES_DAILY, CORPORATE_ACTIONS, FINANCIALS, SHAREHOLDING, INDEX_MEMBERS, HOLDINGS, DOCUMENTS, CALLS,
-              FILING_SEGMENTS, SEGMENT_VALUES, REPORT_FACTS, THESES, PROMISES)
+              FILING_SEGMENTS, SEGMENT_VALUES, REPORT_FACTS, THESES, PROMISES, SENTINEL_RUNS)
 }
