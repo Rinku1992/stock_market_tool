@@ -99,7 +99,7 @@ def test_plan_is_printed_before_the_rest_runs(tmp_path, monkeypatch):
     assert events[:i] == ["quick DDD", "full AAA"]  # one measured stock per depth
     assert sorted(events[i + 1:]) == ["full BBB", "full CCC", "quick EEE"]
     t = events[i]
-    assert "quick: 2 stock(s)" in t and "full: 3 stock(s)" in t and "(measured on 1)" in t and "Tokens: 0" in t
+    assert "quick: 2 stock(s)" in t and "full: 3 stock(s)" in t and "(measured on 1 scanned stock(s)" in t and "Tokens: 0" in t
     assert s.plan.counts == {"quick": 2, "full": 3}
 
 
@@ -160,3 +160,51 @@ def test_web_scan_page_builds_and_stores_nothing(tmp_path):
     assert sorted(p.name for p in (tmp_path / "lake" / "canonical").iterdir()) == before
     assert (tmp_path / "reports" / "scan_2026-06-30.md").exists() and lake.has("index_members")
     assert c.get("/scan", params={"as_of": str(D), "index": "bad index!"}).status_code == 404
+
+
+# ---------------------------------------------------------------- red team, 16 Dec 2026
+
+
+def test_members_take_the_latest_list_on_the_date(tmp_path):
+    """Production writes valid_to = None on every list: a stock dropped from a later list must not stay a member."""
+    from smt.data.members import members_asof
+
+    lake = universe_lake(tmp_path)  # list of 1 Jun: 5 members
+    rows = [{"index_id": IDX, "instrument_id": iid, "valid_from": date(2026, 6, 20), "valid_to": None,
+             "industry": None, "source": "t", "source_ref": sym, "published_at": datetime(2026, 6, 20, tzinfo=UTC),
+             "ingested_at": datetime(2026, 6, 20, tzinfo=UTC), "raw_sha256": "t6", "schema_version": 2}
+            for iid, sym in ((A_, "AAA"), (B_, "BBB"), (C_, "CCC"), (D_, "DDD"))]  # EEE dropped on 20 Jun
+    lake.write("index_members", pa.Table.from_pylist(rows), "t6")
+    assert {i for i, _ in members_asof(lake, IDX, date(2026, 6, 30))} == {A_, B_, C_, D_}
+    assert {i for i, _ in members_asof(lake, IDX, date(2026, 6, 19))} == {A_, B_, C_, D_, E_}
+
+
+def test_plan_times_only_scanned_stocks_by_hand(monkeypatch):
+    """Quick: Q1 grade C (0 s, not counted), Q2 and Q3 scanned at 2 s and 4 s: 3 s each; Q4..Q6 left: 3 x 3 = 9 s.
+    Full: F1 and F2 timed at 5 s each. Expected = spent (0 + 2 + 4 + 5 + 5 = 16) + 9 left = 25 s."""
+    secs = {"Q1": 0.0, "Q2": 2.0, "Q3": 4.0, "Q4": 1.0, "Q5": 1.0, "Q6": 1.0, "F1": 5.0, "F2": 5.0}
+
+    def fake(depth):
+        def run(lake, iid, sym, as_of, *rest):
+            r = dp.StockRun(iid, sym, depth, dp.DataGrade.B, [], "general", seconds=secs[sym])
+            r.refused_reason = "data grade C: no price" if sym == "Q1" else None
+            return r
+        return run
+
+    monkeypatch.setattr(dp, "run_quick", fake("quick"))
+    monkeypatch.setattr(dp, "run_full", fake("full"))
+    stocks = [(s, s) for s in secs]
+    depths = {s: ("full" if s.startswith("F") else "quick") for s in secs}
+    seen = []
+    plan, runs = dp.run_all(None, stocks, depths, D, {"timing_sample": 2}, seen.append)
+    assert plan.per_stock == {"quick": 3.0, "full": 5.0} and plan.sample == {"quick": 2, "full": 2}
+    assert plan.expected_seconds == 25.0 and "about 25 s" in seen[0] and len(runs) == 8
+
+
+def test_no_rank_column_and_the_order_is_labelled(tmp_path):
+    s = scan(universe_lake(tmp_path))
+    md, ht = sc.to_markdown(s), sc.to_html(s)
+    assert "| Stock | Depth |" in md and "| # |" not in md and "<th>#</th>" not in ht
+    assert "Not a ranking" in md and "within 10.0% of it, as printed" in md and "Not a ranking" in sc.terminal(s)
+    s.near_share = 0.15  # the text follows the map's near_share
+    assert "within 15.0% of it" in sc.to_markdown(s)

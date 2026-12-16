@@ -52,6 +52,7 @@ class Scan:
     rules_version: str
     weights_zero: bool
     note: str = ""
+    near_share: float = 0.10
 
 
 def weights_zero() -> bool:
@@ -122,7 +123,7 @@ def run_scan(lake: Lake, as_of: date, index_id: str = "IDX:NIFTY100", named: lis
     rows = [row_of(r, share) for r in runs]
     scanned = sort_rows([r for r in rows if r.refused is None])
     refused = sorted((r for r in rows if r.refused is not None), key=lambda r: r.symbol)
-    return Scan(index_id, as_of, plan, secs, scanned, refused, rules["version"], weights_zero(), note)
+    return Scan(index_id, as_of, plan, secs, scanned, refused, rules["version"], weights_zero(), note, share)
 
 
 # ---------------------------------------------------------------- output
@@ -133,8 +134,7 @@ def head_lines(s: Scan) -> list[tuple[str, str]]:
             ("Stocks", f"{len(s.rows) + len(s.not_scanned)} ({len(s.rows)} scanned, {len(s.not_scanned)} grade C not "
                        f"scanned; {n_full} full engine runs for holdings and named stocks)"),
             ("Plan", s.plan.text()), ("Run time", f"{s.seconds:.1f} s"),
-            ("Sort", "grade, then fired Checks (most first), then near-limit items (within 10% of a limit, as "
-                     "printed). No score, no ranking by quality"),
+            ("Order", ORDER.format(s.near_share)),
             ("Depth rules", f"assumptions/depth_rules.json v{s.rules_version} (starting values)")] + (
         [("Note", s.note)] if s.note else [])
 
@@ -143,12 +143,14 @@ def header_text(s: Scan) -> str:
     return HEADER if s.weights_zero else "Screen, not a recommendation. Some weights are not 0: see desks/weights."
 
 
-COLS = ["#", "Stock", "Depth", "Grade", "Type", "Checks", "Near", "Missing data"]
+ORDER = ("by data grade, then fired Checks (most first), then items near a limit (within {:.1%} of it, as printed), "
+         "then symbol. Not a ranking: no score, and a stock with more Checks is not worse or better by this table")
+COLS = ["Stock", "Depth", "Grade", "Type", "Checks", "Near", "Missing data"]
 
 
 def table_rows(s: Scan) -> list[list[str]]:
-    return [[str(i), r.symbol, r.depth, r.grade, r.stock_type, str(len(r.checks)), str(len(r.near)),
-             str(len(r.missing))] for i, r in enumerate(s.rows, 1)]
+    return [[r.symbol, r.depth, r.grade, r.stock_type, str(len(r.checks)), str(len(r.near)), str(len(r.missing))]
+            for r in s.rows]
 
 
 def _link(r: Row, as_of: date) -> str:
@@ -160,9 +162,10 @@ def _link(r: Row, as_of: date) -> str:
 def to_markdown(s: Scan) -> str:
     out = [f"# Screen: {s.index_id}, {s.as_of}", "", f"**{header_text(s)}**", ""]
     out += [f"- **{k}:** {v}" for k, v in head_lines(s)]
-    out += ["", "## 1. Scanned", "", "| " + " | ".join(COLS) + " |", "|" + "---|" * len(COLS)]
-    for i, r in enumerate(s.rows, 1):
-        out.append(f"| {i} | [{r.symbol}]({_link(r, s.as_of)}) | {r.depth} | {r.grade} | {r.stock_type} | "
+    out += ["", "## 1. Scanned", "", f"_Order: {ORDER.format(s.near_share)}._", "", "| " + " | ".join(COLS) + " |",
+            "|" + "---|" * len(COLS)]
+    for r in s.rows:
+        out.append(f"| [{r.symbol}]({_link(r, s.as_of)}) | {r.depth} | {r.grade} | {r.stock_type} | "
                    f"{len(r.checks)} | {len(r.near)} | {len(r.missing)} |")
     out += ["", "## 2. Details", ""]
     for r in s.rows:
@@ -184,9 +187,10 @@ def to_html(s: Scan) -> str:
            f"<title>Screen {e(s.index_id)} {s.as_of}</title><style>{CSS}</style></head><body>",
            f"<h1>Screen: {e(s.index_id)}, {s.as_of}</h1>", f"<p><strong>{e(header_text(s))}</strong></p><table>"]
     out += [f"<tr><th>{e(k)}</th><td>{e(v)}</td></tr>" for k, v in head_lines(s)] + ["</table>"]
-    out += ["<h2>1. Scanned</h2><table><tr>" + "".join(f"<th>{e(c)}</th>" for c in COLS) + "</tr>"]
-    for i, r in enumerate(s.rows, 1):
-        cells = [str(i), f"<a href='{e(_link(r, s.as_of))}'>{e(r.symbol)}</a>", e(r.depth), e(r.grade),
+    out += [f"<h2>1. Scanned</h2><p class='muted'><em>Order: {e(ORDER.format(s.near_share))}.</em></p><table><tr>"
+            + "".join(f"<th>{e(c)}</th>" for c in COLS) + "</tr>"]
+    for r in s.rows:
+        cells = [f"<a href='{e(_link(r, s.as_of))}'>{e(r.symbol)}</a>", e(r.depth), e(r.grade),
                  e(r.stock_type), str(len(r.checks)), str(len(r.near)), str(len(r.missing))]
         out.append("<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>")
     out += ["</table><h2>2. Details</h2>"]
@@ -206,7 +210,7 @@ def terminal(s: Scan, limit: int | None = None) -> str:
     widths = [max(len(c), *(len(r[i]) for r in rows)) if rows else len(c) for i, c in enumerate(COLS)]
     line = lambda cells: "  ".join(x.ljust(w) for x, w in zip(cells, widths))  # noqa: E731
     out = [header_text(s), f"{s.index_id} as of {s.as_of}: {len(s.rows)} scanned, {len(s.not_scanned)} grade C not "
-           f"scanned, run time {s.seconds:.1f} s", line(COLS)] + [line(r) for r in rows]
+           f"scanned, run time {s.seconds:.1f} s", f"Order: {ORDER.format(s.near_share)}.", line(COLS)] + [line(r) for r in rows]
     if limit and len(s.rows) > limit:
         out.append(f"... {len(s.rows) - limit} more in the report")
     out += [f"not scanned {r.symbol}: {r.refused}" for r in s.not_scanned[:5]]

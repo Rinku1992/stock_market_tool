@@ -143,31 +143,41 @@ class Plan:
         for d in (QUICK, FULL):
             n = self.counts.get(d, 0)
             if n:
-                parts.append(f"{d}: {n} stock(s), {self.per_stock[d]:.2f} s each (measured on {self.sample[d]})")
+                parts.append(f"{d}: {n} stock(s), {self.per_stock[d]:.2f} s each (measured on {self.sample[d]} "
+                             "scanned stock(s); grade C stocks stop at once and are not counted)")
         return (f"Plan: {'; '.join(parts) or 'no stocks'}. Expected time about {self.expected_seconds:.0f} s. "
                 f"Tokens: {self.tokens} (no LLM part is started).")
 
 
 def run_all(lake, stocks: list[tuple[str, str]], depths: dict[str, str], as_of: date, rules: dict,
             on_plan=print) -> tuple[Plan, list[StockRun]]:
-    """Measure on the first timing_sample stocks of each depth, hand the plan to on_plan, then run the rest."""
+    """Time the first timing_sample scanned stocks of each depth (grade C ones run but are not counted), hand the plan
+    to on_plan, then run the rest. Expected = time already spent + seconds each x stocks not yet run."""
     k = int(rules["timing_sample"])
     order = {QUICK: [s for s in stocks if depths[s[0]] == QUICK], FULL: [s for s in stocks if depths[s[0]] == FULL]}
     done: dict[str, StockRun] = {}
+    started: dict[str, int] = {}
 
     def one(iid, sym):
         done[iid] = run_full(lake, iid, sym, as_of) if depths[iid] == FULL else run_quick(lake, iid, sym, as_of, rules)
 
     per, sample = {}, {}
     for d, items in order.items():
-        for iid, sym in items[:k]:
+        # time k stocks that were really scanned: a grade C stock stops at once and would make the estimate too low
+        timed, n = [], 0
+        for iid, sym in items:
+            if len(timed) >= k:
+                break
             one(iid, sym)
-        got = [done[i].seconds for i, _ in items[:k]]
-        per[d], sample[d] = (sum(got) / len(got) if got else 0.0), len(got)
-    left = sum(per[d] * max(0, len(items) - k) for d, items in order.items())
+            n += 1
+            if done[iid].refused_reason is None:
+                timed.append(done[iid].seconds)
+        per[d], sample[d] = (sum(timed) / len(timed) if timed else 0.0), len(timed)
+        started[d] = n
+    left = sum(per[d] * (len(items) - started[d]) for d, items in order.items())
     plan = Plan({d: len(v) for d, v in order.items()}, per, sample, left + sum(done[i].seconds for i in done))
     on_plan(plan.text())
     for d, items in order.items():
-        for iid, sym in items[k:]:
+        for iid, sym in items[started[d]:]:
             one(iid, sym)
     return plan, [done[iid] for iid, _ in stocks]

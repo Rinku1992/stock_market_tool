@@ -1996,10 +1996,21 @@ Newest at the bottom. One entry per choice, with the reason.
   this." still fails).
 - **Web page** /scan?as_of=&index= (GET builds, as the other pages do; Rebuild by POST). It stores nothing in the lake
   (tested: no new dataset folder). It writes reports/scan_<date>.md and .html, the same files as the command line.
-- **Real run as of 13 Nov 2026** (prices not refreshed): plan quick 94 at 1.42 s, full 6 at 2.04 s, expected 145 s,
-  0 tokens. Run time 126 s. 100 scanned, 0 grade C (all prices current on that date; no filings only lowers to B).
+- **Real run as of 13 Nov 2026** (prices not refreshed; final code, after the red team fixes): plan quick 94 at
+  1.32 s, full 6 at 1.99 s, expected 136 s, 0 tokens. Run time 144.5 s (a first run before the fixes took 126 s). 100 scanned, 0 grade C (all prices current on that date; no filings only lowers to B).
   TITAN 9 fired Checks, TMPV 3, the rest 0. Most members have no filings, so the type is "unknown" and the missing
   data is "fundamentals: grade C, no results filings loaded".
 - **Open.** Quick is only about 30% faster than full (1.4 s against 2.0 s per stock), so most of the time goes into
   the analysts themselves (for example momentum ranks the whole loaded universe on every call). Worth making faster
   before a larger universe. The depth rules are starting values.
+- **Red team (16 Dec 2026): no BLOCK, four RISK items, all fixed.**
+  1. RISK, fixed: members_asof joined every stored list, and the NSE list loader always writes valid_to = None. Once
+     a second list was stored, a stock dropped from the index would have stayed a member. It now takes the latest
+     list that starts on or before the date (as index_members does), less any member whose valid_to has passed. Test
+     with two lists.
+  2. RISK, fixed: the plan timed the first stocks, and a grade C stock stops at once, so the estimate could be far too
+     low. It now times the first timing_sample stocks that were really scanned. Grade C ones run but are not counted,
+     and the plan says so. Expected = time spent + seconds each x stocks left. Hand-checked test (25 s).
+  3. RISK, fixed: a numbered "#" column on rows sorted by Checks could read as a ranking. The column is gone, and
+     the order is stated above the table, in the terminal too: "Not a ranking: no score ...". Test.
+  4. RISK, fixed: the order text hard-coded 10%. It now prints the committee map's near_share. Test.
