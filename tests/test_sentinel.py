@@ -259,7 +259,8 @@ def test_web_page_and_command_line_on_the_test_lake(tmp_path):
     assert "nothing stored (the web page does not store runs" in r.text
     assert not Lake(tmp_path / "lake").has("sentinel_runs")  # a page view writes nothing to the lake
     assert BAR_START in r.text and BAR_END in r.text and ">Rebuild</button>" in r.text
-    assert (tmp_path / "reports" / "sentinel_2026-06-30.md").exists()
+    assert (tmp_path / "reports" / "sentinel_2026-06-30_view.md").exists()  # never the command line's page name
+    assert not (tmp_path / "reports" / "sentinel_2026-06-30.md").exists()
     pm, ph, md = sn.make_sentinel_report(PD, str(tmp_path / "lake"), tmp_path / "cli", version=V1)
     assert "baseline recorded" in md and Lake(tmp_path / "lake").has("sentinel_runs")
     check_words(Path(ph).read_text())
@@ -282,3 +283,70 @@ def test_nothing_tracked_under_data_or_reports():
     root = Path(__file__).resolve().parents[1]
     out = subprocess.run(["git", "ls-files", "data", "reports"], cwd=root, capture_output=True, text=True, check=True)
     assert out.stdout.strip() == ""
+
+
+# ---------------------------------------------------------------- red team, 16 Dec 2026
+
+
+def test_calls_day_without_limit_tests_gives_no_false_fired_or_cleared(tmp_path):
+    """13 Nov 2026 calls rows have no limit_tests in report_json: the same Check is matched by its words, not fired and
+    cleared at once; near-limit items and portfolio limits are not compared, and the page says so."""
+    import json as _json
+
+    lake = Lake(tmp_path / "lake")
+    st = aaa(D2)  # the same Checks as now
+    rows = call_rows(st, A_, 100.0, V1, datetime(2026, 12, 1, 11, tzinfo=UTC))
+    for r in rows:
+        j = _json.loads(r["report_json"])
+        j.pop("limit_tests", None)
+        r["report_json"], r["as_of"] = _json.dumps(j), D1
+    ingest(CallRecord(rows), lake)
+    assert sn.previous(lake, A_, D2).tests_stored is False
+    r2 = sn.run_sentinel(lake, D2, [(A_, "AAA")], scripted(D2), datetime(2026, 12, 8, 12, tzinfo=UTC), V1, share=0.10)
+    a = alerts(r2, "AAA")
+    assert not any(x.startswith(("Check fired", "Check cleared", "Near a limit")) for x in a)
+    assert not any(x.startswith("Limit") for x in r2.portfolio)
+    assert any("limit tests were not stored on the earlier run of 2026-12-01" in x for x in r2.portfolio)
+    assert "near-limit items not compared" in sn._status(r2.holdings[0], True)
+    check_words(sn.to_markdown(r2))
+
+
+def test_refused_before_is_not_compared_line_by_line(tmp_path):
+    lake = Lake(tmp_path / "lake")
+    ref = state("AAA", D1, refused="data grade C: fundamentals: grade C, no results loaded")
+    sn.run_sentinel(lake, D1, [(A_, "AAA")], lambda *a, **k: ref, datetime(2026, 12, 1, 12, tzinfo=UTC), V1)
+    r2 = sn.run_sentinel(lake, D2, [(A_, "AAA")], scripted(D2), datetime(2026, 12, 8, 12, tzinfo=UTC), V1, share=0.10)
+    a = alerts(r2, "AAA")
+    assert len(a) == 1 and a[0].startswith("No longer refused (2026-12-08); before: refused: data grade C")
+    assert r2.portfolio == []
+
+
+def test_holding_refused_now_does_not_clear_its_portfolio_limit(tmp_path):
+    lake = Lake(tmp_path / "lake")
+    sn.run_sentinel(lake, D1, [(A_, "AAA")], scripted(D1), datetime(2026, 12, 1, 12, tzinfo=UTC), V1, share=0.10)
+    ref = state("AAA", D2, refused="data grade C: fundamentals: grade C, no results loaded")
+    r2 = sn.run_sentinel(lake, D2, [(A_, "AAA")], lambda *a, **k: ref, datetime(2026, 12, 8, 12, tzinfo=UTC), V1)
+    assert r2.portfolio == [] and alerts(r2, "AAA")[0].startswith("Refused now")
+
+
+def test_boundaries_compare_as_printed():
+    def near_snap(d, value):
+        return sn.Snapshot(d, V1, "sentinel", tests=[{"analyst": "credit", **lt(
+            "x_max", "X share", value, 0.25, "above", "pct", False).model_dump()}])
+    # (0.25 - 0.24425) / 0.25 = 2.3%, (0.25 - 0.24925) / 0.25 = 0.3%: 2.3 - 0.3 = 2.0 points (1.9999... in floats)
+    a = sn.compare(near_snap(D1, 0.24425), near_snap(D2, 0.24925), 0.10)
+    assert len(a) == 1 and "2.0 points closer" in a[0]
+    # (0.25 - 0.225) / 0.25 = 0.10000000000000009 in floats, printed 10.0%: near
+    a = sn.compare(near_snap(D1, 0.20), near_snap(D2, 0.225), 0.10)
+    assert len(a) == 1 and a[0].startswith("Near a limit, new") and "10.0% from it" in a[0]
+
+
+def test_two_check_lines_with_the_same_words_are_both_counted():
+    l1 = "Check: loss segment 5% of revenue."
+    l2 = "Check: loss segment 7% of revenue."
+    one = sn.Snapshot(D1, V1, "sentinel", checks=[("business_model", l1)])
+    two = sn.Snapshot(D2, V1, "sentinel", checks=[("business_model", l1), ("business_model", l2)])
+    a = sn.compare(one, two, 0.10)
+    assert len(a) == 1 and a[0].startswith("Check fired: business_model: " + l2)
+    a = sn.compare(two, one, 0.10)
+    assert len(a) == 1 and a[0].startswith("Check cleared: business_model: " + l2)

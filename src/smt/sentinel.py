@@ -62,6 +62,7 @@ class Snapshot:
     tests: list[dict] = field(default_factory=list)  # LimitTest fields + "analyst"
     refused_reason: str | None = None
     committees: list[dict] = field(default_factory=list)
+    tests_stored: bool = True  # False for a calls day recorded before limit tests existed (13 Nov 2026)
 
     def to_json(self) -> str:
         return json.dumps({"calls": self.calls, "checks": [list(c) for c in self.checks], "tests": self.tests,
@@ -116,13 +117,15 @@ def _calls_prev(lake: Lake, iid: str, as_of: date) -> Snapshot | None:
     if not rows:
         return None
     s = Snapshot(rows[0][0], rows[0][5], "calls", datetime.fromtimestamp(max(r[7] for r in rows), UTC))
-    reports = {}
+    reports, stored = {}, False
     for _, kind, sid, h, call, _, js, _ in rows:
         if kind == "verdict":
             s.calls[h] = call
         elif kind == "analyst" and sid not in reports:
             reports[sid] = AnalystReport.model_validate_json(js)
+            stored = stored or "limit_tests" in json.loads(js)
     s.checks, s.tests = _from_reports(list(reports.values()))
+    s.tests_stored = stored
     return s
 
 
@@ -152,56 +155,74 @@ def _dist(t: dict) -> float | None:
     return distance(LimitTest(**{k: v for k, v in t.items() if k != "analyst"}))
 
 
-def _ckey(analyst: str, line: str, tests: list[dict]) -> tuple:
-    """A Check line with a limit test is matched by its test (the figure may move); any other by its words."""
-    t = next((t for t in tests if t["analyst"] == analyst and t.get("check") == line), None)
+def _ckey(analyst: str, line: str, tests: list[dict], by_test: bool) -> tuple:
+    """A Check line with a limit test is matched by its test (the figure may move); any other by its words with the
+    numbers masked. by_test is False when either run has no stored limit tests: then every line goes by its words, on
+    both sides, so the same Check is never both fired and cleared."""
+    t = next((t for t in tests if t["analyst"] == analyst and t.get("check") == line), None) if by_test else None
     return ("test",) + _tkey(t) if t else ("line", analyst, _NUM.sub("#", line))
+
+
+def _tenths(x: float) -> int:
+    """A share in tenths of a point, as printed with one decimal (12 Dec 2026 lesson: compare what is printed)."""
+    return round(x * 1000)
 
 
 def _near(t: dict | None, share: float) -> float | None:
     d = _dist(t) if t else None
-    return d if d is not None and d <= share else None
+    return d if d is not None and _tenths(d) <= _tenths(share) else None
 
 
-def _pts(x: float) -> float:
-    return round(x * 100, 1)  # compared as printed, one decimal (12 Dec 2026 lesson: 0.15 - 0.10 is 0.0499...)
+def _group(checks: list[tuple[str, str]], tests: list[dict], by_test: bool) -> dict[tuple, list[tuple[str, str]]]:
+    out: dict[tuple, list[tuple[str, str]]] = {}
+    for a, x in checks:
+        out.setdefault(_ckey(a, x, tests, by_test), []).append((a, x))
+    return out
+
+
+def _extra(mine: list[tuple[str, str]], other: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Lines of one key on one run beyond the count on the other run (exact words matched first)."""
+    if len(mine) <= len(other):
+        return []
+    rest = [m for m in mine if m not in other]
+    return (rest + [m for m in mine if m in other])[:len(mine) - len(other)]
 
 
 def compare(prev: Snapshot, now: Snapshot, share: float) -> list[str]:
     """Alert lines for one holding (the portfolio limits are compared apart, in portfolio_alerts)."""
     d1, d2 = prev.as_of, now.as_of
-    out = []
     if now.refused_reason and not prev.refused_reason:
         return [f"Refused now: {now.refused_reason} ({d2}); before: not refused ({d1})"]
-    if prev.refused_reason and not now.refused_reason:
-        out.append(f"No longer refused ({d2}); before: refused: {prev.refused_reason} ({d1})")
+    if prev.refused_reason and not now.refused_reason:  # nothing was checked on that run: nothing to compare
+        return [f"No longer refused ({d2}); before: refused: {prev.refused_reason} ({d1}); the earlier run checked "
+                "nothing, so Checks, limits and calls are not compared"]
     if now.refused_reason:
-        return out
+        return []
+    out = []
     for h, c in now.calls.items():
         p = prev.calls.get(h)
         if p is not None and p != c:
             out.append(f"Call changed, {h}: {c.replace('_', ' ')} ({d2}); before: {p.replace('_', ' ')} ({d1})")
+    by_test = prev.tests_stored and now.tests_stored
     nt = [t for t in now.tests if t["analyst"] != PORTFOLIO]
     pt = [t for t in prev.tests if t["analyst"] != PORTFOLIO]
     nk = {_tkey(t): t for t in nt}
     pk = {_tkey(t): t for t in pt}
-    nc = {_ckey(a, x, nt): (a, x) for a, x in now.checks}
-    pc = {_ckey(a, x, pt): (a, x) for a, x in prev.checks}
-    for k, (a, line) in nc.items():
-        if k in pc:
-            continue
-        t, b = nk.get(k[1:]) if k[0] == "test" else None, pk.get(k[1:]) if k[0] == "test" else None
-        now_v = f"{_val(t)} against limit {_lim(t)}" if t else "fired"
-        before = f"{_val(b)}, not fired" if b else "not fired"
-        out.append(f"Check fired: {a}: {line} Now {now_v} ({d2}); before: {before} ({d1})")
-    for k, (a, line) in pc.items():
-        if k in nc:
-            continue
-        b, t = pk.get(k[1:]) if k[0] == "test" else None, nk.get(k[1:]) if k[0] == "test" else None
-        before = f"{_val(b)} against limit {_lim(b)}" if b else "fired"
-        now_v = (f"{_val(t)}, not fired" if t else "not tested on this run") if k[0] == "test" else "no such Check line"
-        out.append(f"Check cleared: {a}: {line} Now {now_v} ({d2}); before: {before} ({d1})")
-    out += _near_alerts(nk, pk, d1, d2, share)
+    nc, pc = _group(now.checks, nt, by_test), _group(prev.checks, pt, by_test)
+    for k, lines in nc.items():
+        for a, line in _extra(lines, pc.get(k, [])):
+            t, b = (nk.get(k[1:]), pk.get(k[1:])) if k[0] == "test" else (None, None)
+            now_v = f"{_val(t)} against limit {_lim(t)}" if t else "fired"
+            before = f"{_val(b)}, not fired" if b else "not fired"
+            out.append(f"Check fired: {a}: {line} Now {now_v} ({d2}); before: {before} ({d1})")
+    for k, lines in pc.items():
+        for a, line in _extra(lines, nc.get(k, [])):
+            b, t = (pk.get(k[1:]), nk.get(k[1:])) if k[0] == "test" else (None, None)
+            before = f"{_val(b)} against limit {_lim(b)}" if b else "fired"
+            now_v = (f"{_val(t)}, not fired" if t else "not tested on this run") if k[0] == "test" else "no such Check line"
+            out.append(f"Check cleared: {a}: {line} Now {now_v} ({d2}); before: {before} ({d1})")
+    if by_test:
+        out += _near_alerts(nk, pk, d1, d2, share)
     return out
 
 
@@ -218,47 +239,59 @@ def _near_alerts(nk: dict, pk: dict, d1: date, d2: date, share: float) -> list[s
             out.append(f"Near a limit, new: {head}; before: not tested ({d1})")
         elif b["fired"]:
             continue  # the cleared Check says it
-        elif db is None or db > share:
+        elif db is None or _tenths(db) > _tenths(share):
             out.append(f"Near a limit, new: {head}; before: {_val(b)}, {db:.1%} from it ({d1})" if db is not None
                        else f"Near a limit, new: {head}; before: {_val(b)} ({d1})")
-        elif _pts(db) - _pts(dn) >= CLOSER_POINTS:
-            out.append(f"Near a limit, {_pts(db) - _pts(dn):.1f} points closer: {head}; before: {_val(b)}, "
-                       f"{db:.1%} from it ({d1})")
+        elif _tenths(db) - _tenths(dn) >= round(CLOSER_POINTS * 10):
+            out.append(f"Near a limit, {(_tenths(db) - _tenths(dn)) / 10:.1f} points closer: {head}; before: "
+                       f"{_val(b)}, {db:.1%} from it ({d1})")
     return out
 
 
+def comparable(n: Snapshot, p: Snapshot | None) -> bool:
+    """Both runs checked the stock and stored limit tests (else its portfolio limits are not compared)."""
+    return p is not None and not n.refused_reason and not p.refused_reason and n.tests_stored and p.tests_stored
+
+
 def portfolio_alerts(pairs: list[tuple[Snapshot, Snapshot | None]], share: float) -> list[str]:
-    """Portfolio limits (position_size's limit tests), once each: breached or cleared, and near-limit moves."""
-    now, prev, d1s = {}, {}, set()
+    """Portfolio limits (position_size's limit tests), once each, from the holdings whose two runs are comparable:
+    breached or cleared, and near-limit moves."""
+    now, prev = {}, {}
     for n, p in pairs:
+        if not comparable(n, p):
+            continue
         for t in n.tests:
             if t["analyst"] == PORTFOLIO:
                 now.setdefault(_tkey(t), (t, n.as_of))
-        for t in (p.tests if p else []):
+        for t in p.tests:
             if t["analyst"] == PORTFOLIO:
                 prev.setdefault(_tkey(t), (t, p.as_of))
-        if p:
-            d1s.add(p.as_of)
     out = []
     for k, (t, d2) in now.items():
         if k not in prev:
-            if t["fired"] and d1s:
-                out.append(f"Limit breached: {t['label']} {_val(t)} against limit {_lim(t)} ({d2}); "
-                           f"before: not tested ({', '.join(map(str, sorted(d1s)))})")
-            continue
+            continue  # a limit first tested on this run (a new holding or a new sector): no earlier value
         b, d1 = prev[k]
         if t["fired"] and not b["fired"]:
             out.append(f"Limit breached: {t['label']} {_val(t)} against limit {_lim(t)} ({d2}); before: {_val(b)} ({d1})")
         elif b["fired"] and not t["fired"]:
             out.append(f"Limit cleared: {t['label']} {_val(t)} against limit {_lim(t)} ({d2}); before: {_val(b)} ({d1})")
-    for k, (t, d2) in now.items():  # near-limit moves, only for a limit tested on both runs
-        if k in prev:
-            b, d1 = prev[k]
+        else:
             out += _near_alerts({k: t}, {k: b}, d1, d2, share)
     for k, (b, d1) in prev.items():
         if k not in now and b["fired"]:
-            out.append(f"Limit cleared: {b['label']} not tested on this run (not held or no price); before: "
-                       f"{_val(b)} against limit {_lim(b)} ({d1})")
+            out.append(f"Limit cleared: {b['label']} not tested on this run (no longer held, or its sector changed); "
+                       f"before: {_val(b)} against limit {_lim(b)} ({d1})")
+    return out
+
+
+def not_compared(pairs: list[tuple[Snapshot, Snapshot | None]]) -> list[str]:
+    """Why some portfolio limits were left out, in words."""
+    old = sorted({str(p.as_of) for n, p in pairs if p is not None and not p.tests_stored})
+    out = []
+    if old:
+        out.append(f"limit tests were not stored on the earlier run of {', '.join(old)} (recorded before 14 Dec 2026): "
+                   "near-limit items and portfolio limits are not compared for those holdings; Checks are matched by "
+                   "their words")
     return out
 
 
@@ -272,6 +305,7 @@ class HoldingResult:
     prev: Snapshot | None
     alerts: list[str]
     thesis: str
+    note: str = ""
 
 
 @dataclass
@@ -409,9 +443,11 @@ def run_sentinel(lake: Lake, as_of: date, holdings: list[tuple[str, str]] | None
         else:
             note = _version_note(prev, snap)
             alerts = [a + note for a in compare(prev, snap, share)]
-        results.append(HoldingResult(sym, iid, snap, prev, alerts, _thesis(lake, iid, as_of)))
+        note = ("limit tests not stored on the earlier run: near-limit items not compared, Checks matched by their words"
+                if prev is not None and not prev.tests_stored else "")
+        results.append(HoldingResult(sym, iid, snap, prev, alerts, _thesis(lake, iid, as_of), note))
         pairs.append((snap, prev))
-    pf = portfolio_alerts(pairs, share)
+    pf = portfolio_alerts(pairs, share) + [f"Note: {x}" for x in not_compared(pairs)]
     stored, calls_note = "nothing stored (the web page does not store runs; python -m smt.sentinel does)", ""
     if store:
         for r, (_, _, st) in zip(results, states):
@@ -429,7 +465,7 @@ def _status(r: HoldingResult, stored: bool) -> str:
     if r.prev is None:
         return "baseline recorded (no earlier run)" if stored else "no earlier run (baseline not recorded from the web page)"
     p = r.prev
-    head = f"compared with the {p.source} run of {p.as_of}"
+    head = f"compared with the {p.source} run of {p.as_of}" + (f" ({r.note})" if r.note else "")
     return head if r.alerts else f"{head}: no alert"
 
 
@@ -441,7 +477,8 @@ def sections(run: SentinelRun) -> tuple[list[tuple[str, str]], list[str], list[H
                          "closer; a call change; a portfolio limit breached or cleared; a stock newly refused")]
     flagged = [h for h in run.holdings if h.alerts]
     quiet = [h for h in run.holdings if not h.alerts]
-    pf = run.portfolio or ([PF_QUIET] if any(h.prev for h in run.holdings) else [PF_BASE])
+    alerts = [x for x in run.portfolio if not x.startswith("Note: ")]
+    pf = run.portfolio if alerts else (([PF_QUIET] if any(h.prev for h in run.holdings) else [PF_BASE]) + run.portfolio)
     return header, pf, flagged, quiet
 
 
@@ -502,7 +539,7 @@ def summary(run: SentinelRun) -> str:
     return "\n".join(out)
 
 
-def write(run: SentinelRun, folder: Path | None = None) -> tuple[Path, Path, str]:
+def write(run: SentinelRun, folder: Path | None = None, stem: str | None = None) -> tuple[Path, Path, str]:
     from smt.report import REPORTS_DIR, _atomic, check_words
 
     folder = Path(folder or REPORTS_DIR)
@@ -510,7 +547,8 @@ def write(run: SentinelRun, folder: Path | None = None) -> tuple[Path, Path, str
     check_words(md)
     check_words(ht)
     folder.mkdir(parents=True, exist_ok=True)
-    pm, ph = folder / f"sentinel_{run.as_of}.md", folder / f"sentinel_{run.as_of}.html"
+    stem = stem or f"sentinel_{run.as_of}"
+    pm, ph = folder / f"{stem}.md", folder / f"{stem}.html"
     _atomic(pm, md)
     _atomic(ph, ht)
     return pm, ph, md
@@ -518,8 +556,10 @@ def write(run: SentinelRun, folder: Path | None = None) -> tuple[Path, Path, str
 
 def make_sentinel_report(as_of: date, lake_path: str = "data/lake", folder: Path | None = None, store: bool = True,
                          **kw) -> tuple[Path, Path, str]:
+    """store=False (the web page): nothing stored, and the page goes to sentinel_<date>_view so it never replaces the
+    command line's page of a stored run."""
     run = run_sentinel(Lake(lake_path), as_of, store=store, **kw)
-    return write(run, folder)
+    return write(run, folder, None if store else f"sentinel_{as_of}_view")
 
 
 def main(argv: list[str] | None = None) -> None:

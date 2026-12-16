@@ -1937,7 +1937,24 @@ Newest at the bottom. One entry per choice, with the reason.
   ordinary refusal, not a stop.
 - **Web page.** GET builds as the other pages do (15-minute reuse, Rebuild by POST), but it stores no run: a page view
   never writes to the lake, so a cross-site GET cannot change the baseline. The page says "nothing stored" and, with
-  no earlier run, "baseline not recorded from the web page". Stale prices give a plain 409 message.
+  no earlier run, "baseline not recorded from the web page". Stale prices give a plain 409 message. Its files are
+  reports/sentinel_<date>_view.md and .html, so a page view never replaces the command line's page of a stored run.
 - **Real run (16 Dec 2026).** Stopped: all 21 holdings refused on price age, latest stored close 13 Nov 2026 (33 days
   old). Nothing stored, no page written. Prices are the owner's step (update-prices); no tokens spent.
 - **Open.** The alert rules (10%, 2 points) are starting values; no backtest says which changes matter.
+- **Red team (16 Dec 2026): one BLOCK and five RISK items, all fixed.**
+  1. BLOCK, fixed: against the 13 Nov calls day (no limit tests in report_json) the same Check would print both
+     "fired" and "cleared", every near item "new", every portfolio limit over its line "breached". A snapshot now
+     records whether limit tests were stored; when either run has none, Checks are matched by their words on both
+     sides, near-limit items and portfolio limits are not compared, and the page says so. Test.
+  2. RISK, fixed: against a refused earlier run every Check printed "before: not fired". Now one line, "No longer
+     refused", saying the earlier run checked nothing. Test.
+  3. RISK, fixed: a holding refused now printed its portfolio limit as cleared. Portfolio limits are compared only for
+     holdings whose two runs both checked the stock and stored limit tests. Test.
+  4. RISK, fixed: the 2-point and 10% boundaries compared floats (2.3 - 0.3 = 1.999...; 0.1000000009 printed 10.0%).
+     Both now compare tenths of a point, as printed. (committees.distance keeps its own raw comparison, unchanged.)
+     Test.
+  5. RISK, fixed: two Check lines with the same words but different numbers collapsed into one key, losing an alert.
+     Lines are now counted per key. Test.
+  6. RISK, fixed: a GET of /sentinel overwrote the command line's reports/sentinel_<date> page; the web page now writes
+     sentinel_<date>_view. Test.
