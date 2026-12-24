@@ -105,3 +105,18 @@ def test_share_count_disagreement_same_in_valuation_and_review(tmp_path, coc):  
               "consolidated")
     assert share_count(fin)[0] == shares.share_count(fin.by)[0] == pytest.approx(10 * CR)
     assert "the balance-sheet figure is used" in shares.share_count(fin.by)[2][0]
+
+
+def test_owners_share_ignores_comprehensive_income_lines():
+    fin = _fin(300 * CR)
+    for e in (date(2024, 12, 31), date(2025, 3, 31), date(2025, 6, 30), date(2025, 9, 30)):
+        fin.by[(e, "Q", "xbrl:ComprehensiveIncomeFromDiscontinuedOperationsAttributableToOwnersOfParent")] = 1 * CR
+        fin.by[(e, "Q", "xbrl:BasicEarningsLossPerShareFromDiscontinuedOperationsOwnersOfParent")] = 9.0
+    assert oo.discontinued(fin, date(2025, 9, 30)).owners == 300 * CR
+
+
+def test_page_row_falls_back_when_discontinued_line_not_filed(tmp_path, coc):  # noqa: F811
+    from smt.report import build_page, to_markdown
+    state, store, _ = clean_run(tmp_path)  # the test filings carry no discontinued line
+    md = to_markdown(build_page(state, store, "abc"))
+    assert "Core profit (before exceptional items; discontinued operations not filed, not removed)" in md

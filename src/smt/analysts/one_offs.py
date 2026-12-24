@@ -141,7 +141,10 @@ class Discontinued:
 def discontinued(fin, end: date) -> Discontinued:
     total, missing = fin.ttm(end, DISC_LINE)
     owners = None
-    names = sorted({i for (_, _, i) in fin.by if "discontinued" in i.lower() and "ownersofparent" in i.lower()})
+    # a profit line only: not comprehensive income, not EPS, not tax
+    names = sorted({i for (_, _, i) in fin.by
+                    if "discontinued" in i.lower() and "ownersofparent" in i.lower() and i.startswith("xbrl:Profit")
+                    and not any(w in i.lower() for w in ("comprehensive", "earningspershare", "earningslosspershare", "tax"))})
     if names and total is not None:
         owners, m2 = fin.ttm(end, names[0])
         owners = None if m2 else owners

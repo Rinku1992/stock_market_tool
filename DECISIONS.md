@@ -2200,3 +2200,14 @@ Newest at the bottom. One entry per choice, with the reason.
     valuation's Rs 55,702 crore: review veto on short, mid and long. After: 30.12 crore shares, Rs 55,702 crore both
     sides, no veto on any horizon (no call on any horizon either way: every verdict weight is 0).
   - Other stocks: no verdict line changed for the other 8.
+- **Red team (24 Dec 2026): no BLOCK, three RISK items; two fixed, one logged for the owner.**
+  1. RISK, logged (owner to confirm): ep_core_profit, val_pe_core_low/high and val_roe_core (company-identified core)
+     now also take out discontinued operations, a wider meaning under the same names (checklist Part D wants a new name
+     for a new meaning). Done because the owner asked for discontinued operations as a class of company-identified
+     items. Values are unchanged today for all 9 stocks (only TITAN has one-off rows, and it has no discontinued
+     operations). If a stock ever has both, these features move; renaming them is the alternative if the owner prefers.
+  2. RISK, fixed: the owners' share line was the first stored name containing "discontinued" and "ownersofparent";
+     a comprehensive income or EPS line could have been picked. Now only a profit line (name starts "Profit", no
+     comprehensive income, EPS or tax). Test.
+  3. RISK, fixed: the page row "Core profit" read only the new feature, so it went blank when the discontinued line is
+     not filed. It now falls back to the old figure, labelled "discontinued operations not filed, not removed". Test.
