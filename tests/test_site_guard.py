@@ -39,18 +39,23 @@ def guard(register, clock=None):
     return SiteGuard(register, today=lambda: TODAY, clock=c, sleep=c.sleep)
 
 
-def test_register_allows_no_site_yet():
+def test_register_entries_and_only_dalalos_allowed():
     """12 Dec 2026: the three company sites (transcripts) refuse automated access; bseindia.com is unclear (no readable
-    robots.txt or terms): none is allowed (DECISIONS.md)."""
+    robots.txt or terms). 16 Dec 2026 (feed evaluation): dalalos.in and its API host mcp.dalalos.in allowed (terms
+    permit internal use and local storage); financialfilings.com not (terms require deleting the data on cancellation)."""
     reg = load_register()
-    assert set(reg) == {"www.tcs.com", "www.titancompany.in", "www.mahindrafinance.com", "www.bseindia.com"}
-    assert all(e["allowed"] == "no" and all(e.get(f) for f in sg.FIELDS) for e in reg.values())
+    allowed = {"dalalos.in", "mcp.dalalos.in"}
+    assert set(reg) == {"www.tcs.com", "www.titancompany.in", "www.mahindrafinance.com", "www.bseindia.com",
+                        "financialfilings.com"} | allowed
+    assert all(all(e.get(f) for f in sg.FIELDS) for e in reg.values())
+    assert {h for h, e in reg.items() if e["allowed"] == "yes"} == allowed
     assert "www.nseindia.com" not in reg
     with pytest.raises(SiteBlocked, match="not in the site register"):
         SiteGuard(today=lambda: TODAY).before_fetch(URL)
-    for host in reg:
+    for host in set(reg) - allowed:
         with pytest.raises(SiteBlocked, match="not allowed"):
-            SiteGuard(today=lambda: date(2026, 12, 13)).before_fetch(f"https://{host}/investors")
+            SiteGuard(today=lambda: date(2026, 12, 17)).before_fetch(f"https://{host}/investors")
+    SiteGuard(today=lambda: date(2026, 12, 17), sleep=lambda s: None).before_fetch("https://mcp.dalalos.in/v1/x")
 
 
 @pytest.mark.parametrize("url", ["https://www.nseindia.com/api/corporate-announcements",
