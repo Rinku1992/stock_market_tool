@@ -15,6 +15,12 @@ Shared by earnings_power, relative_valuation, capital_returns, reverse_valuation
   EBIT, ROIC, EV and the reverse valuation maths themselves are not changed.
 - adjust() is the v3 rule (7 Dec 2026), kept so the old features keep their old values: one_time rows only, every row
   removed, filed exceptional items not used.
+- Discontinued operations (24 Dec 2026, owner's decision): a class of company-identified item read from the filing
+  itself (xbrl:ProfitLossFromDiscontinuedOperationsAfterTax, filed every quarter, 0 when there are none). Core profit
+  on owners' profit removes the owners' share of the 12-month figure; when the owners' share is not filed (no stored
+  line names both discontinued operations and owners of the parent; none is filed today) the full figure is removed
+  and the text says so. Core profit on reported (group) profit removes the full figure. A quarter without the line:
+  nothing removed, said as not filed (missing is never zero).
 """
 
 from dataclasses import dataclass, field
@@ -88,7 +94,58 @@ def adjust(profit: float | None, rows: list[dict], end: date, tax_rate: float | 
     return a
 
 
-CLASS_LABEL = {"one_time": "one-time", "non_operating": "non-operating", "management_excluded": "excluded by management"}
+CLASS_LABEL = {"one_time": "one-time", "non_operating": "non-operating", "management_excluded": "excluded by management",
+               "discontinued_operations": "discontinued operations"}
+DISC_LINE = "xbrl:ProfitLossFromDiscontinuedOperationsAfterTax"
+DISC_NOTE = "core excludes profit from discontinued operations"
+
+
+@dataclass
+class Discontinued:
+    """Profit from discontinued operations for the 12 months to an end date, as filed."""
+    total: float | None  # group figure; None when a quarter is not filed
+    owners: float | None = None  # owners' share, only when filed
+    missing: list = field(default_factory=list)
+
+    @property
+    def owners_removed(self) -> float | None:
+        """What comes out of owners' profit: the owners' share, else the full figure."""
+        return self.owners if self.owners is not None else self.total
+
+    @property
+    def nci(self) -> float | None:
+        return self.total - self.owners if self.total is not None and self.owners is not None else None
+
+    def owners_text(self) -> str:
+        """For core profit on owners' profit."""
+        if self.total is None:
+            return (f"profit from discontinued operations not filed for {', '.join(map(str, self.missing))}: "
+                    "not removed (not checked)")
+        if self.total == 0:
+            return f"{DISC_NOTE} (none filed in these 12 months)"
+        if self.owners is not None:
+            return (f"{DISC_NOTE}: owners' share {signed(self.owners)} removed (non-controlling part "
+                    f"{signed(self.nci)}, not in owners' profit)")
+        return (f"{DISC_NOTE}: owners' share not filed, so the full figure {signed(self.total)} is removed "
+                "(non-controlling part not filed)")
+
+    def group_text(self) -> str:
+        """For core profit on reported (group) profit."""
+        if self.total is None:
+            return self.owners_text()
+        if self.total == 0:
+            return f"{DISC_NOTE} (none filed in these 12 months)"
+        return f"{DISC_NOTE}: {signed(self.total)} removed (as filed, non-controlling part included)"
+
+
+def discontinued(fin, end: date) -> Discontinued:
+    total, missing = fin.ttm(end, DISC_LINE)
+    owners = None
+    names = sorted({i for (_, _, i) in fin.by if "discontinued" in i.lower() and "ownersofparent" in i.lower()})
+    if names and total is not None:
+        owners, m2 = fin.ttm(end, names[0])
+        owners = None if m2 else owners
+    return Discontinued(total, owners, missing)
 DOC_LABEL = {"results_notes": "results notes", "press_release": "press release"}
 CORE = "core (company-identified items removed)"
 
@@ -112,6 +169,7 @@ class Core:
     removed: list[dict] = field(default_factory=list)  # rows removed here (not booked in exceptional items)
     labels: list[dict] = field(default_factory=list)  # rows booked in exceptional items: label only
     exceptional: float | None = None  # filed exceptional items, 12 months (signed)
+    discontinued: float = 0.0  # profit from discontinued operations removed (owners' share, else the full figure)
     exact: float | None = None
     low: float | None = None
     high: float | None = None
@@ -130,11 +188,13 @@ class Core:
 
 
 def core(profit: float | None, rows: list[dict], end: date, tax_rate: float | None,
-         filed_exceptional: float | None) -> Core:
-    """Core profit for the 12 months to `end` (owners' profit; the rows outside the 12 months are ignored)."""
+         filed_exceptional: float | None, discontinued: float | None = 0.0) -> Core:
+    """Core profit for the 12 months to `end` (owners' profit; the rows outside the 12 months are ignored).
+    discontinued: owners' profit from discontinued operations to remove (None: not filed, nothing removed)."""
     q = set(window(end))
     mine = sorted((r for r in rows if r["fiscal_year_end"] in q), key=lambda r: (r["fiscal_year_end"], r["entry_ref"] or ""))
-    c = Core(mine, [r for r in mine if not is_label(r)], [r for r in mine if is_label(r)], filed_exceptional)
+    c = Core(mine, [r for r in mine if not is_label(r)], [r for r in mine if is_label(r)], filed_exceptional,
+             discontinued or 0.0)
     if profit is None:
         c.why = "owners' profit missing for the 12 months"
         return c
@@ -143,7 +203,7 @@ def core(profit: float | None, rows: list[dict], end: date, tax_rate: float | No
         return c
     stated = [r for r in c.removed if r["after_tax_value"] is not None]
     unstated = [r for r in c.removed if r["after_tax_value"] is None]
-    base = profit - filed_exceptional - sum(r["after_tax_value"] for r in stated)
+    base = profit - filed_exceptional - c.discontinued - sum(r["after_tax_value"] for r in stated)
     if not unstated:
         c.exact = base
         return c

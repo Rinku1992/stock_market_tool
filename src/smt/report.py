@@ -300,7 +300,8 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
                                                         else ""))
     add_direction("Cash", "Direction: owners' profit, reported -> core", "val_owners_profit_ttm", "ep_core_profit",
                   "ep_core_profit_low", "ep_core_profit_high", "cr")
-    add("Cash", "Core profit (before exceptional items)", "val_core_profit_ttm", "cr", m12, "core profit")
+    add("Cash", "Core profit (before exceptional items; core excludes profit from discontinued operations)",
+        "val_core_profit_ex_disc_ttm", "cr", m12, "core profit")
     if not lender:
         add("Cash", "Free cash flow", "val_fcf_ttm", "cr", cf_how or "", "cash flow")
         add("Cash", "Cash conversion (operating cash / profit)", "val_cash_conversion", "r2", cf_how or "", "cash flow")
