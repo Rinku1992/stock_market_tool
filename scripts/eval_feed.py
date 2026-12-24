@@ -236,8 +236,9 @@ def fetch(isin: str, ptype: str, raw_dir: Path, refetch: bool) -> dict:
     headers = before_fetch(url) | {"Authorization": f"Bearer {key}"}
     r = httpx.get(url, params=params, headers=headers, timeout=60)
     if r.status_code != 200:
-        sys.exit(f"DalalOS HTTP {r.status_code} for {isin} {CALLS[ptype]}: {r.text[:800].replace(key, '<key>')}")
-    check_response(url, r.status_code, "")
+        print(f"DalalOS HTTP {r.status_code} for {isin} {CALLS[ptype]}: {r.text[:800].replace(key, '<key>')}")
+        check_response(url, r.status_code, "")  # a login, payment, block or rate-limit status raises SiteBlocked: stop
+        sys.exit(1)
     raw_dir.mkdir(parents=True, exist_ok=True)
     path.write_bytes(r.content)
     return r.json()

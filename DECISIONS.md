@@ -2054,14 +2054,19 @@ Newest at the bottom. One entry per choice, with the reason.
     Filing date match: same day in India time. A line one side does not give is listed, never matched.
 - **Step 3 and 4, result (run 24 Dec 2026).**
 
-| Stock | Lines compared | Match | Differences | Not given by DalalOS | Segments compared / match (unnamed at vendor) | Filing days same |
+| Stock | Lines compared (without segments) | Match | Differences | Not given by DalalOS | Segments compared / match (unnamed at vendor) | Filing days same |
 |---|---|---|---|---|---|---|
 | TCS | 73 | 73 | 0 | dividends_paid x2 | 70 / 70 (7) | 7 / 7 |
 | TITAN | 73 | 73 | 0 | dividends_paid x2 | 34 / 34 (14) | 7 / 7 |
 | M&MFIN | 38 | 35 | 3 borrowings | 37 (revenue, other income, total expenses, depreciation, tax every period; dividends) | 2 / 2 (13) | 7 / 7 |
 | TMPV | 51 | 49 | 2 EPS | dividends_paid x1 | none stored on our side | 5 / 5 |
-| **All** | **341** | **336 (98.5%)** | **5** | | | **26 / 26** |
+| **All** | **235 + 106 segment lines = 341** | **230 + 106 = 336 (98.5%)** | **5** | | | **26 / 26** |
 
+  - Segment lines are in the 341 (the rule counts every compared line). Without them: 230 / 235 = 97.9%, still FAIL.
+  - Segment lines we hold that DalalOS does not give by name (62, listed, not counted): TCS 14 ('Others', every
+    period), TITAN 22 ('Others' every period, 'Watches' Sep 2025, 'Jewellery (refer note 4)' Dec 2025 and Jun 2026),
+    M&MFIN 26 ('Financing activities' and 'Others' in nearly every period). In each case DalalOS has the segment
+    figures but no name for that segment (`name: null`).
   - **Differences.** M&MFIN borrowings: ours 121,388.98 / 128,370.44 / 149,578.97 crore (Sep 2025, Mar 2026, Sep 2026),
     DalalOS 72,031.43 / 77,612.35 / 94,518.43 crore. DalalOS's `total_debt` for this NBFC equals only "borrowings other
     than debt securities" (94,518.43 crore at Sep 2026), leaving out debt securities, subordinated liabilities and
@@ -2070,8 +2075,10 @@ Newest at the bottom. One entry per choice, with the reason.
     discontinued operations), yet total EPS is tagged -17.50 and discontinued EPS 0.0 for the quarter. Neither figure
     has been checked against the results PDF (not verified).
   - Filing dates: all 26 on the same day. DalalOS's `filed_at` is always later in the day than our published_at (the BSE
-    XBRL upload, 1 to 8 hours after the NSE broadcast or board meeting end); both fall after the 15:30 close, so no
-    as-of change.
+    XBRL upload, 1 to 8 hours after the NSE broadcast or board meeting end). In 6 of the 26 periods ours is before the
+    15:30 close and DalalOS's after it (TCS Sep 2026 Q and H: 15:20 against 22:05; TITAN Mar 2026: 13:30 against 19:46;
+    M&MFIN Jun 2026: 14:30 against 18:47; TMPV Sep 2025 Q and H: 15:15 against 16:16): an as-of read on DalalOS's
+    time would move those results one trading day later. The rule (same day) still passes for all 26.
   - **Verdict: DalalOS FAIL** (98.5% against the 99% rule; dates pass). financialfilings.com: not tested (terms).
 - **Recommendation.** Do not pay for a DalalOS plan and do not build an adapter now; official filings stay the
   source (owner's decision of 16 Dec stands). For general companies every compared P&L, cash flow and balance sheet line
@@ -2085,3 +2092,12 @@ Newest at the bottom. One entry per choice, with the reason.
   - DalalOS `first_available_at`: meaning not verified (older periods show 1 Sep and 21 Oct 2026, re-parse dates); for
     any backtest use the vendor's history before ~Sep 2026 is not point-in-time.
   - Re-check DalalOS terms by 16 Mar 2027 (90 days) if it is used as a cross-check.
+- **Red team (24 Dec 2026): one BLOCK and three RISK items, all fixed.**
+  1. BLOCK, fixed: the text said both filing times fall after the 15:30 close; in 6 of 26 periods ours is before it
+     and DalalOS's after. Corrected with the six periods and what it means for an as-of read.
+  2. RISK, fixed: the per-stock "lines compared" (235) did not add up to the All row (341) without saying that the
+     106 segment lines are in it. The table now shows 235 + 106, and the share without segments (97.9%, still FAIL).
+  3. RISK, fixed: the 62 segment lines DalalOS gives without a name were not listed; now listed by stock.
+  4. RISK, fixed: on a non-200 reply the script exited without passing the status to the site guard; it now prints
+     DalalOS's message (key masked), calls check_response (login, payment, block or rate-limit statuses stop as
+     SiteBlocked), then exits.
