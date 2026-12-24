@@ -4,6 +4,9 @@ SEPARATE CODE PATH: the re-checker recomputes key figures from raw lake rows wit
 arithmetic. It does NOT import or call any analyst helper (smt.analysts.*) or the financials loader, so an
 error in an analyst's helper cannot hide itself by being reused here. It only reads the analysts' stored
 features (to compare) and their report text (for the consistency check).
+One exception (owner's decision, 24 Dec 2026): the share count for the market value re-check comes from
+smt.data.shares, the same function valuation uses (balance-sheet share capital when the filed paid-up capital
+disagrees), so the two cannot differ on a wrong filed capital; the share count is therefore not re-checked independently.
 
 1. Evidence auditor: a report that computed nothing (no evidence, neutral views, "not computed" or no figure) is
    listed as "not computed". Every other report that is not a "not built yet" stub needs at least one evidence item,
@@ -23,6 +26,7 @@ from calendar import monthrange
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 
+from smt.data.shares import share_count
 from smt.schema import AnalystReport, neutral_views
 
 UTC = timezone.utc
@@ -233,10 +237,7 @@ def recheck(lake, store, iid: str, as_of: date, stock_type: str | None) -> list[
 
     q, end = raw.q(), raw.bs()
     px = _raw_close(lake, iid, as_of)
-    shares = None
-    if q is not None:
-        pu, fv = raw.get(q, "Q", "paid_up_capital"), raw.get(q, "Q", "face_value")
-        shares = pu / fv if pu and fv else None
+    shares, _, _ = share_count(raw.by)  # the same rule as valuation (smt.data.shares), owner's decision 24 Dec 2026
     mcap = shares * px[0] if shares and px else None
     profit = raw.ttm(q, "net_profit") if q else None
     own_q = raw.ttm(q, "net_profit_owners") if q else None

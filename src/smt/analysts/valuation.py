@@ -27,6 +27,7 @@ from datetime import date, timedelta
 from smt.analysts import adjustments as adj
 from smt.analysts import one_offs as oo
 from smt.analysts.base import AnalystContext
+from smt.data import shares as shares_mod
 from smt.data.financials import load_financials
 from smt.data.prices import load_bars
 from smt.router import LENDER, REAL_ESTATE, StockType, stock_type_for
@@ -34,8 +35,8 @@ from smt.schema import AnalystKind, AnalystReport, Evidence, neutral_views
 
 UNIT = "equity_research"
 CRORE = 1e7
-SHARE_MISMATCH = 0.02  # paid-up capital vs balance-sheet share capital
-SHARE_JUMP = 0.20  # change in share count between filings that means a likely split or bonus
+SHARE_MISMATCH = shares_mod.SHARE_MISMATCH  # kept for callers; the rule lives in smt.data.shares
+SHARE_JUMP = shares_mod.SHARE_JUMP
 PRICE_STALE_DAYS = 7
 CASH_LABEL = "cash, bank balances and current investments"
 MUST_BE_POSITIVE = {"revenue", "total_assets", "equity", "equity_owners", "share_capital", "paid_up_capital", "face_value"}
@@ -139,49 +140,13 @@ def load_fin(ctx: AnalystContext) -> Fin | None:
 
 
 def share_count(f: Fin) -> tuple[float | None, date | None, list[str]]:
-    """Latest usable share count, its filing date, and flags (rules in share_counts)."""
-    counts, flags = share_counts(f)
-    if not counts:
-        return None, None, flags
-    return counts[-1][1], counts[-1][0], flags
+    """Latest usable share count, its filing date, and flags (rules in smt.data.shares, shared with the review)."""
+    return shares_mod.share_count(f.by)
 
 
 def share_counts(f: Fin) -> tuple[list[tuple[date, float]], list[str]]:
-    """Every usable (filing date, share count), oldest first, and flags.
-
-    1. count = paid-up capital / face value from each filing's quarter.
-    2. Where the filing also has a balance sheet, its share capital must agree within 2%; if not, the
-       balance-sheet figure is used and the filing is flagged.
-    3. June and December filings have no balance sheet: if paid-up capital disagrees by more than 2%
-       with the nearest balance sheet, the filing is flagged and its count is not used.
-    4. A change of more than 20% between filings is a likely split or bonus: only counts from after it are used.
-    """
-    flags, counts = [], []
-    sc_dates = [d for d in f.bs_dates() if f.get(d, "I", "share_capital") is not None]
-    for e in sorted({e for (e, pt, i) in f.by if pt == "Q" and i == "paid_up_capital"}):
-        pu, fv = f.get(e, "Q", "paid_up_capital"), f.get(e, "Q", "face_value")
-        if pu is None or fv is None:
-            continue
-        sc = f.get(e, "I", "share_capital")
-        if sc is not None:
-            if abs(pu / sc - 1) > SHARE_MISMATCH:
-                flags.append(f"filing for {e}: paid-up capital {_cr(pu)} disagrees with balance-sheet share capital "
-                             f"{_cr(sc)}; the balance-sheet figure is used")
-                pu = sc
-        elif sc_dates:
-            near = min(sc_dates, key=lambda d: abs((d - e).days))
-            ref = f.get(near, "I", "share_capital")
-            if abs(pu / ref - 1) > SHARE_MISMATCH:
-                flags.append(f"filing for {e}: paid-up capital {_cr(pu)} disagrees with share capital {_cr(ref)} on the "
-                             f"nearest balance sheet ({near}); this filing's share count is not used")
-                continue
-        counts.append((e, pu / fv))
-    for (d0, n0), (d1, n1) in zip(counts, counts[1:]):
-        if abs(n1 / n0 - 1) > SHARE_JUMP:
-            flags.append(f"share count changed {n1 / n0 - 1:+.0%} between {d0} and {d1}: likely a split or bonus, "
-                         f"so only share counts from {d1} on are used")
-            counts = [(d, n) for d, n in counts if d >= d1]
-    return counts, flags
+    """Every usable (filing date, share count), oldest first, and flags (smt.data.shares)."""
+    return shares_mod.share_counts(f.by)
 
 
 @dataclass
@@ -292,9 +257,18 @@ def earnings_power(ctx: AnalystContext) -> AnalystReport:
     core = np_ - ex if np_ is not None and ex is not None else None
     parts.append(f"reported profit {_cr(np_)}, owners' share {_cr(own)}.")
     if core is not None:
-        parts.append(f"Core profit {_cr(core)} (computed by us: reported profit minus exceptional items of {_cr(ex)}, "
-                     "before their tax effect).")
-        feats["val_core_profit_ttm"] = core
+        feats["val_core_profit_ttm"] = core  # old meaning kept: before exceptional items only
+        d = oo.discontinued(b.fin, b.q)
+        if d.total is not None:
+            core_x = core - d.total
+            feats["val_core_profit_ex_disc_ttm"] = core_x
+            parts.append(f"Core profit {_cr(core_x)} (computed by us: reported profit minus exceptional items of "
+                         f"{_cr(ex)}, before their tax effect, minus profit from discontinued operations; "
+                         f"{d.group_text()}).")
+        else:
+            parts.append(f"Core profit {_cr(core)} (computed by us: reported profit minus exceptional items of "
+                         f"{_cr(ex)}, before their tax effect; {d.group_text()}).")
+            gaps.append(f"core profit: {d.group_text()}")
     else:
         gaps.append("core profit: exceptional items not filed for all 4 quarters")
     feats.update({"val_profit_ttm": np_, "val_owners_profit_ttm": own})
@@ -357,12 +331,15 @@ def one_off_lines(ctx, b: "Base", end: date, own: float | None, parts: list, gap
     elif old.done:
         feats.update({"ep_profit_ex_one_offs_low": old.low, "ep_profit_ex_one_offs_high": old.high})
     exc, _ = b.fin.ttm(end, "exceptional_items")
-    c = oo.core(own, rows, end, t, exc)
+    d = oo.discontinued(b.fin, end)
+    c = oo.core(own, rows, end, t, exc, d.owners_removed)
     if c.rows:
         parts.append(f"Company-identified items in the 12 months to {end} (verified): {oo.describe(c.rows)}.")
     else:
         parts.append(f"Company-identified items: none verified in the 12 months to {end}.")
     exc_txt = f"filed exceptional items {oo.signed(exc)} before their tax effect" if exc is not None else ""
+    if exc_txt and d.total:  # a filed, non-zero figure is removed: say it inside the formula
+        exc_txt += f", profit from discontinued operations {oo.signed(c.discontinued)}"
     if c.exact is not None:
         feats["ep_core_profit"] = c.exact
         parts.append(f"Core profit (company-identified items removed) {_cr(c.exact)} (owners' profit {_cr(own)} minus "
@@ -380,6 +357,7 @@ def one_off_lines(ctx, b: "Base", end: date, own: float | None, parts: list, gap
         gaps.append(f"core profit (company-identified items removed): not computed ({c.why})")
     if c.lo_hi and own is not None:
         parts.append(f"Direction: {oo.direction(own, *c.lo_hi)}.")
+    parts.append(f"Core profit: {d.owners_text()}.")
     if c.labels:
         parts.append("Items booked in exceptional items are labels only: the filed quarterly exceptional items line "
                      "gives the amount and the timing, so they are not removed twice.")
@@ -407,7 +385,7 @@ def core_profit(ctx, b: "Base", end: date, own: float | None) -> "oo.Core | None
     if not any_rows:
         return None
     exc, _ = b.fin.ttm(end, "exceptional_items")
-    return oo.core(own, rows, end, oo.tax_rate(b.fin, end), exc)
+    return oo.core(own, rows, end, oo.tax_rate(b.fin, end), exc, oo.discontinued(b.fin, end).owners_removed)
 
 
 def ex_items_lines(ctx, b: "Base", parts: list, feats: dict) -> None:
@@ -771,6 +749,10 @@ def relative_valuation(ctx: AnalystContext) -> AnalystReport:
     np_, _ = b.fin.ttm(b.q, "net_profit")
     ex, _ = b.fin.ttm(b.q, "exceptional_items")
     core_own = own - ex if own is not None and ex is not None else None  # exceptional items before tax effect
+    disc = oo.discontinued(b.fin, b.q)
+    # core on owners' profit also without discontinued operations (owners' share, else the full figure); new features,
+    # val_pe_core keeps its old meaning (before exceptional items only)
+    core_x = core_own - disc.owners_removed if core_own is not None and disc.total is not None else None
     bs = b.fin.bs_dates()
     end = bs[-1] if bs else None
     eq_o = b.fin.get(end, "I", "equity_owners") if end else None
@@ -791,8 +773,19 @@ def relative_valuation(ctx: AnalystContext) -> AnalystReport:
         feats.update({"val_pe": pe, "val_earnings_yield": own / mcap})
         s = f"P/E {_x(pe)} on reported owners' profit {_cr(own)} (12 months to {b.q}), earnings yield {_pc(own / mcap)}"
         if core_own is not None and core_own > 0:
-            s += f"; core P/E {_x(mcap / core_own)} (before exceptional items)"
-            feats["val_pe_core"] = mcap / core_own
+            feats["val_pe_core"] = mcap / core_own  # old meaning: before exceptional items only (not printed)
+        if core_x is not None:
+            feats["val_core_owners_profit_ex_disc_ttm"] = core_x
+            if core_x > 0:
+                feats.update({"val_pe_core_ex_disc": mcap / core_x, "val_earnings_yield_core_ex_disc": core_x / mcap})
+                s += (f"; core P/E {_x(mcap / core_x)}, earnings yield {_pc(core_x / mcap)} on core owners' profit "
+                      f"{_cr(core_x)} (before exceptional items; {disc.owners_text()})")
+            else:
+                s += (f"; core P/E not meaningful (core loss: core owners' profit {_cr(core_x)}, before exceptional "
+                      f"items; {disc.owners_text()})")
+        elif core_own is not None:
+            s += (f"; core P/E {_x(mcap / core_own)} (before exceptional items; {disc.owners_text()})" if core_own > 0
+                  else f"; core P/E not meaningful (core loss: {_cr(core_own)}, before exceptional items)")
         ex_, lo_, hi_ = one_off_profit(ctx, b, b.q, own)  # v3 features, not printed
         if ex_ is not None and ex_ > 0:
             feats.update({"val_pe_ex_one_offs": mcap / ex_, "val_earnings_yield_ex_one_offs": ex_ / mcap})
@@ -814,7 +807,7 @@ def relative_valuation(ctx: AnalystContext) -> AnalystReport:
                       + oo.direction(mcap / own, mcap / hi, mcap / lo, unit=_x, tol=0.05, delta=lambda d: f"{d:+.1f}x")
                       + " on P/E)")
             else:
-                s += f"; no core P/E: core profit is not positive ({_cr(lo)})"
+                s += f"; P/E {oo.CORE} not meaningful (core loss: {_cr(lo)})"
         return s + "."
 
     if b.st.label == REAL_ESTATE:

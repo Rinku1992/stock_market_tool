@@ -2160,3 +2160,54 @@ Newest at the bottom. One entry per choice, with the reason.
      against 82,616 crore (raw ProfitOrLossAttributableToNonControllingInterests, OneD = 780,000,000).
   2. RISK, logged above for the owner: TMPV P/E 1.3x includes the demerger gain; GODREJPROP's review veto is false
      (review.py uses the filed paid-up capital of Rs 5 crore).
+
+
+## Core profit without discontinued operations; one share count for valuation and review (24 Dec 2026)
+
+- **Core profit (owner's decision 24 Dec 2026).** Discontinued operations is a new class of company-identified item,
+  read from the filing itself (`xbrl:ProfitLossFromDiscontinuedOperationsAfterTax`, filed every quarter by every
+  stored stock, 0 when there are none; checked 24 Dec on all 9). `one_offs.discontinued()` sums the 12 months.
+  - Core on owners' profit (relative_valuation's core P/E, earnings_power's company-identified core, capital_returns'
+    core ROE) removes the owners' share; when no owners' share is filed (none is today: a stored line naming both
+    discontinued operations and owners of the parent is used when one appears, not verified on a real filing), the full
+    figure is removed and the text says so, with the non-controlling part (or "not filed").
+  - Core on reported (group) profit (earnings_power's "core profit") removes the full figure.
+  - A quarter without the line: nothing removed, "not filed ... not removed (not checked)"; missing is never zero.
+  - Printed core P/E: market value / (owners' profit - exceptional items - discontinued, owners' share), with its
+    earnings yield; zero or a loss prints "core P/E not meaningful (core loss: ...)", never a negative P/E (also for the
+    company-identified core P/E). Every core line says "core excludes profit from discontinued operations".
+  - **Features.** val_pe (reported) unchanged. Old features keep their values and meaning: val_core_profit_ttm and
+    val_pe_core (before exceptional items only; val_pe_core is no longer printed). New: val_core_profit_ex_disc_ttm
+    (group), val_core_owners_profit_ex_disc_ttm, val_pe_core_ex_disc, val_earnings_yield_core_ex_disc. The page table
+    row "Core profit" now shows val_core_profit_ex_disc_ttm. The company-identified core (ep_core_profit,
+    val_pe_core_low/high, val_roe_core) gains the class as asked; it differs only for a stock with verified one-off rows
+    AND discontinued operations (none today: only TITAN has one-off rows).
+  - **TMPV, as of 13 Nov 2026 (12 months to Jun 2026).** Before: reported profit Rs 79,502 crore, owners' Rs 79,242
+    crore, core (before exceptional items) Rs 83,629 crore group / Rs 83,369 crore owners, P/E 1.3x, core P/E 1.3x,
+    earnings yield 74.6%. After: reported P/E 1.3x and earnings yield 74.6% unchanged; core owners' profit 79,242 +
+    4,127 - 82,616 = Rs 753 crore, core P/E 106,165 / 753 = 141.0x, core earnings yield 0.7%; group core 83,629 -
+    82,616 = Rs 1,013 crore. The owners' share of the gain is not filed, so the full 82,616 crore is removed.
+  - **Other stocks (engine run as of 13 Nov 2026 before and after, throwaway feature store):** no old feature changed
+    for any of the 9; the new core equals the old core for the other 8.
+- **One share count (owner's decision 24 Dec 2026: one shared function, no copy).** The rule moved unchanged from
+  valuation into `smt.data.shares` (paid-up capital / face value; balance-sheet share capital when they disagree by more
+  than 2%; June and December counts dropped when they disagree with the nearest balance sheet; splits). valuation
+  keeps share_count / share_counts as thin wrappers; review.py's market value re-check calls `share_count(raw.by)`.
+  review.py still imports no analyst helper; its docstring states the exception. **Trade-off:** the share count is no
+  longer re-checked independently: a fault in this rule would now pass both.
+  - **GODREJPROP, as of 13 Nov 2026.** Its Sep 2026 filing gives paid-up capital Rs 5 crore against Rs 150.61 crore on
+    its balance sheet (face value Rs 5). Before: review used 1.00 crore shares, market value Rs 1,849 crore against
+    valuation's Rs 55,702 crore: review veto on short, mid and long. After: 30.12 crore shares, Rs 55,702 crore both
+    sides, no veto on any horizon (no call on any horizon either way: every verdict weight is 0).
+  - Other stocks: no verdict line changed for the other 8.
+- **Red team (24 Dec 2026): no BLOCK, three RISK items; two fixed, one logged for the owner.**
+  1. RISK, logged (owner to confirm): ep_core_profit, val_pe_core_low/high and val_roe_core (company-identified core)
+     now also take out discontinued operations, a wider meaning under the same names (checklist Part D wants a new name
+     for a new meaning). Done because the owner asked for discontinued operations as a class of company-identified
+     items. Values are unchanged today for all 9 stocks (only TITAN has one-off rows, and it has no discontinued
+     operations). If a stock ever has both, these features move; renaming them is the alternative if the owner prefers.
+  2. RISK, fixed: the owners' share line was the first stored name containing "discontinued" and "ownersofparent";
+     a comprehensive income or EPS line could have been picked. Now only a profit line (name starts "Profit", no
+     comprehensive income, EPS or tax). Test.
+  3. RISK, fixed: the page row "Core profit" read only the new feature, so it went blank when the discontinued line is
+     not filed. It now falls back to the old figure, labelled "discontinued operations not filed, not removed". Test.
