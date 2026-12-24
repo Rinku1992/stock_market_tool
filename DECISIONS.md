@@ -2014,3 +2014,74 @@ Newest at the bottom. One entry per choice, with the reason.
   3. RISK, fixed: a numbered "#" column on rows sorted by Checks could read as a ranking. The column is gone, and
      the order is stated above the table, in the terminal too: "Not a ranking: no score ...". Test.
   4. RISK, fixed: the order text hard-coded 10%. It now prints the committee map's near_share. Test.
+
+
+## Data feed evaluation: DalalOS and financialfilings.com (16 to 24 Dec 2026)
+
+- **Why.** Owner's decision 16 Dec 2026: keep official company filings as the source; test vendors before paying.
+  No money spent, no adapter built or merged. The trial script `scripts/eval_feed.py` is not part of the engine.
+- **Step 1, terms (pages read 16 Dec, re-read 24 Dec 2026; site register entries of 16 Dec).**
+
+| | DalalOS ([pricing](https://dalalos.in/pricing), [terms](https://dalalos.in/terms), [docs](https://dalalos.in/docs)) | financialfilings.com ([pricing](https://financialfilings.com/pricing/), [API terms](https://financialfilings.com/api-terms/)) |
+|---|---|---|
+| Price | Free ₹0, Plus ₹199, Pro ₹699, Business ₹2,499, Business+ ₹4,999 a month, "these are beta prices" | 500 free credits a month; then "1 credit = $0.01"; structured financials 40 credits a call |
+| Free tier | "Free needs no card": 50 REST credits a month, 3 years of history | "500 free credits a month, no card required" |
+| Rate limits | Free REST "10 requests/minute, 2 concurrent"; Pro and above 120 a minute | "120 req / min · free tier" |
+| Our use | Allowed: "you may call ... the REST API from your own scripts"; "You may store raw responses ... locally for as long as you need them"; after cancelling "What ends is your access to the API, not your right to data you collected" | **Not allowed:** "You must delete retained copies of the Data from your systems within 30 days" of cancelling; no "build or maintain a copy". Our lake keeps raw files forever. Stopped here |
+| Coverage | "DalalOS covers NSE and BSE"; company count differs by page (4,976 / 5,734 / 6,100); annual results from FY2018-19 for about 3,100 companies | India "2002 +", 5,581 listed companies; NSE or BSE not stated |
+| XBRL or parsed | Parsed numbers; each period has `source_document_url` (the BSE XBRL page) and `source: bse-xbrl`. Raw XBRL file itself: not given | Not stated |
+| Filing date | `filed_at` (IST time) per period; also `first_available_at` (meaning not verified: older periods carry re-parse dates) | `release_datetime` per filing |
+| Other | "DalalOS holds no licence from NSE, BSE or any index provider"; a sole proprietorship (BeyondNow); terms "not yet reviewed by outside counsel"; terms last updated 16 Dec 2026 | FINANCIALREPORTS PTE. LTD., Singapore; API terms v1.3 of 14 Dec 2026 |
+
+- **Step 2.** The owner made a DalalOS Free plan key on 24 Dec; it sits in `.env` as `DALALOS_API_KEY`, loaded by the script
+  only, never printed. About 9 REST calls were used (one was a 400 for a wrong parameter, which still costs a credit);
+  the reply carries no credit count, so the total is by the docs' rule (1 credit for up to 2 fiscal years), not verified.
+- **Step 3, trial design (rules fixed before the run).**
+  - Per stock two calls: `period_type` quarterly and half_yearly, `statement_type` consolidated (never "auto", which
+    falls back to standalone), 1 Jul 2025 to 31 Dec 2026, `detail=statements`. Replies kept in data/feed_eval/dalalos/
+    (not in git); the script re-uses them unless `--refetch`.
+  - Our side: the consolidated financials rows from the filed XBRL, the value from the filing that first published it
+    (earliest published_at). A vendor figure equal only to a later restated value is still a difference, with a note.
+  - Mapping, one to one, no definition adjusted: revenue = revenue_from_operations; other_income; total_expenses;
+    finance_costs = interest_expense; depreciation; pbt = pretax_income; tax = current_tax + deferred_tax (both needed);
+    net_profit = net_income; eps_basic = eps; cfo = cash_flow.operating_cash_flow; capex = cash_flow.capex (H only);
+    dividends_paid: no such field (not given); cash; borrowings = total_debt against our borrowings_current +
+    borrowings_noncurrent (lenders: debt_securities + borrowings_other_than_debt_securities + subordinated_liabilities +
+    deposits; every part needed, missing is never zero). Balance sheet lines at our balance-sheet dates (Sep, Mar).
+    Segments: revenue and result by segment name, our reconciled rows only; a vendor segment with no name is counted,
+    not compared. H is compared only when the vendor period runs six months from 1 April.
+  - Match: |vendor - ours| <= Rs 1 crore; EPS within Rs 0.01 a share (a crore tolerance means nothing for EPS).
+    Filing date match: same day in India time. A line one side does not give is listed, never matched.
+- **Step 3 and 4, result (run 24 Dec 2026).**
+
+| Stock | Lines compared | Match | Differences | Not given by DalalOS | Segments compared / match (unnamed at vendor) | Filing days same |
+|---|---|---|---|---|---|---|
+| TCS | 73 | 73 | 0 | dividends_paid x2 | 70 / 70 (7) | 7 / 7 |
+| TITAN | 73 | 73 | 0 | dividends_paid x2 | 34 / 34 (14) | 7 / 7 |
+| M&MFIN | 38 | 35 | 3 borrowings | 37 (revenue, other income, total expenses, depreciation, tax every period; dividends) | 2 / 2 (13) | 7 / 7 |
+| TMPV | 51 | 49 | 2 EPS | dividends_paid x1 | none stored on our side | 5 / 5 |
+| **All** | **341** | **336 (98.5%)** | **5** | | | **26 / 26** |
+
+  - **Differences.** M&MFIN borrowings: ours 121,388.98 / 128,370.44 / 149,578.97 crore (Sep 2025, Mar 2026, Sep 2026),
+    DalalOS 72,031.43 / 77,612.35 / 94,518.43 crore. DalalOS's `total_debt` for this NBFC equals only "borrowings other
+    than debt securities" (94,518.43 crore at Sep 2026), leaving out debt securities, subordinated liabilities and
+    deposits: about 37% of the lender's debt missing. TMPV EPS, Sep 2025: Q ours -17.50, DalalOS 17.50; H ours -6.85,
+    DalalOS 6.85. The filing itself looks inconsistent: profit for the period Rs 76,248 crore (demerger gain in
+    discontinued operations), yet total EPS is tagged -17.50 and discontinued EPS 0.0 for the quarter. Neither figure
+    has been checked against the results PDF (not verified).
+  - Filing dates: all 26 on the same day. DalalOS's `filed_at` is always later in the day than our published_at (the BSE
+    XBRL upload, 1 to 8 hours after the NSE broadcast or board meeting end); both fall after the 15:30 close, so no
+    as-of change.
+  - **Verdict: DalalOS FAIL** (98.5% against the 99% rule; dates pass). financialfilings.com: not tested (terms).
+- **Recommendation.** Do not pay for a DalalOS plan and do not build an adapter now; official filings stay the
+  source (owner's decision of 16 Dec stands). For general companies every compared P&L, cash flow and balance sheet line
+  matched within Rs 1 crore, so DalalOS is a usable free *cross-check* for a reconciler later (lower trust tag, not a
+  licensed vendor), but not for lenders: its debt figure would understate NBFC leverage and it gives no revenue, other
+  income, expenses or tax for them. Dividends paid are never given. The pass rule is not changed after the run.
+- **Open items.**
+  - RISK: our own stored TMPV eps_basic for Q2 and H1 FY26 (-17.50, -6.85) may be a company tagging error (profit of
+    Rs 76,248 crore with negative total EPS). Check against the results PDF before any analyst reads TMPV EPS for that
+    period; the row is as filed and is not changed.
+  - DalalOS `first_available_at`: meaning not verified (older periods show 1 Sep and 21 Oct 2026, re-parse dates); for
+    any backtest use the vendor's history before ~Sep 2026 is not point-in-time.
+  - Re-check DalalOS terms by 16 Mar 2027 (90 days) if it is used as a cross-check.
