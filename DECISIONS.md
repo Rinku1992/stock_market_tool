@@ -2154,3 +2154,9 @@ Newest at the bottom. One entry per choice, with the reason.
     does not, so it recomputes market value as Rs 1,849 crore against 55,702 and vetoes all three horizons for
     GODREJPROP (a false veto; no call would be made anyway, weights are 0).
   - Banks (HDFCBANK) file a banking results format our parser has not read yet (not verified).
+- **Red team (24 Dec 2026): no BLOCK, two RISK items, both logged (no code change).**
+  1. RISK, logged: the discontinued EPS check divides discontinued profit including any minority share by the
+     closing share count, so it is rough by design. For TMPV it does not matter: the Q2 minority share is 78 crore
+     against 82,616 crore (raw ProfitOrLossAttributableToNonControllingInterests, OneD = 780,000,000).
+  2. RISK, logged above for the owner: TMPV P/E 1.3x includes the demerger gain; GODREJPROP's review veto is false
+     (review.py uses the filed paid-up capital of Rs 5 crore).
