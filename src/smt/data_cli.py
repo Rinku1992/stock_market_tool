@@ -4,6 +4,8 @@
     python -m smt.data_cli index-list data/ind_nifty100list.csv [--index IDX:NIFTY100]
     python -m smt.data_cli results data/<file>.xml [more files ...] [--broadcast "2025-01-16 20:15:20"]
     python -m smt.data_cli top-holdings [--n 10]
+    python -m smt.data_cli eps-check [--symbol TMPV]
+    python -m smt.data_cli download-list [--n 21] [--from 2025-09-30] [--to 2026-09-30]
 
 `gaps` lists days where the close moved more than --pct percent from the previous close.
 A large one-day drop on a split or bonus date means the prices are NOT adjusted.
@@ -122,6 +124,73 @@ def print_top_holdings(lake: Lake, n: int) -> None:
     print(f"\nThese {len(top)} hold {sum(s for _, _, s in top):.0%} of the money you invested (by buy price).")
 
 
+NSE_RESULTS_PAGE = "https://www.nseindia.com/companies-listing/corporate-integrated-filing"
+
+
+def quarter_ends(start: date, end: date) -> list[date]:
+    """Quarter-end dates (Mar, Jun, Sep, Dec) from start to end, both included."""
+    out, y = [], start.year
+    while True:
+        for m, d in ((3, 31), (6, 30), (9, 30), (12, 31)):
+            q = date(y, m, d)
+            if q > end:
+                return out
+            if q >= start:
+                out.append(q)
+        y += 1
+
+
+def download_list(holdings: list[tuple], loaded: dict[str, list], start: date, end: date) -> list[dict]:
+    """Per holding (rank order): quarter ends with no consolidated results loaded. Funds (ISIN starting INF) file no
+    company results, so they are listed as not applicable. No rupee values."""
+    want = quarter_ends(start, end)
+    out = []
+    for i, (isin, sym, _share) in enumerate(holdings, 1):
+        if isin.startswith("INF"):
+            out.append({"rank": i, "symbol": sym, "isin": isin, "missing": [], "note": "fund or ETF: no company results"})
+            continue
+        have = set(loaded.get(isin, []))
+        out.append({"rank": i, "symbol": sym, "isin": isin, "missing": [q for q in want if q not in have], "note": ""})
+    return out
+
+
+def render_download_list(rows: list[dict], start: date, end: date, today: date) -> str:
+    lines = [f"# Results files to download ({today})", "",
+             f"Holdings by money invested; quarter ends {start} to {end}; consolidated results. No rupee values.", "",
+             f"Where: NSE, Integrated Filing - Financials, {NSE_RESULTS_PAGE} (address not checked by code: nseindia.com "
+             "is hand-download only). Search the symbol, pick the quarter, download the XBRL file "
+             "(INTEGRATED_FILING_..._WEB.xml) into data/results/. A company that files no consolidated results: "
+             "download the standalone file. Banks file a banking format that has not been read by our parser yet "
+             "(not verified).", "",
+             "Load (one or more files at a time):", "",
+             "    python -m smt.data_cli results data/results/<file>.xml [more files ...]", "",
+             "Then check: python -m smt.data_cli top-holdings --n 21 and python -m smt.data_cli eps-check", "",
+             "| # | Symbol | ISIN | Missing quarter ends | Note |", "|---|---|---|---|---|"]
+    for r in rows:
+        miss = ", ".join(q.strftime("%b %Y") for q in r["missing"]) or ("-" if r["note"] else "none (all loaded)")
+        lines.append(f"| {r['rank']} | {r['symbol'] or '?'} | {r['isin']} | {miss} | {r['note']} |")
+    n_files = sum(len(r["missing"]) for r in rows)
+    lines += ["", f"{n_files} files to download for {sum(1 for r in rows if r['missing'])} holdings."]
+    return "\n".join(lines) + "\n"
+
+
+def print_eps_check(lake: Lake, isins: list[str] | None) -> None:
+    from smt.data import eps_check as ec
+
+    res = ec.scan(lake, isins)
+    checks = [c for _, _, cs in res for c in cs]
+    print(f"EPS hand check (implied EPS = profit / (paid-up capital / face value); passes within 5% or Rs 0.10; closing "
+          f"shares, so rough): {len(res)} periods, {len(checks)} EPS lines: {sum(c['ok'] is True for c in checks)} pass, "
+          f"{sum(c['ok'] is False for c in checks)} fail, {sum(c['ok'] is None for c in checks)} not checked.")
+    disc = sorted({(k[0], k[1], k[2]) for k, d, _ in res if d})
+    print("Periods with discontinued operations: " + (", ".join(f"{i} {e} {t}" for i, e, t in disc) or "none"))
+    for (iid, pe, pt, cons), _, cs in res:
+        for c in cs:
+            if c["ok"] is not True:
+                print(f"  {'FAIL' if c['ok'] is False else 'NOT CHECKED'} {iid} {pe} {pt} "
+                      f"{'consolidated' if cons else 'standalone'} {c['kind']} {c['part']} ({c['eps_item']}): {c['note']}")
+
+
 def main(argv: list[str] | None = None) -> None:
     load_dotenv()
     p = argparse.ArgumentParser(prog="smt.data_cli")
@@ -142,6 +211,12 @@ def main(argv: list[str] | None = None) -> None:
     rb.add_argument("--symbols", help="segment_values only: comma-separated symbols, e.g. TCS,TITAN,M&MFIN")
     th = sub.add_parser("top-holdings", help="your largest holdings by money invested, and which results are loaded")
     th.add_argument("--n", type=int, default=10)
+    ep = sub.add_parser("eps-check", help="filed EPS against profit / share count, every stored period")
+    ep.add_argument("--symbol", help="one stock (holdings or Nifty 100 symbol)")
+    dl = sub.add_parser("download-list", help="results files missing for your holdings; writes reports/download_list_<date>.md")
+    dl.add_argument("--n", type=int, default=21)
+    dl.add_argument("--from", dest="start", type=date.fromisoformat, default=date(2025, 9, 30))
+    dl.add_argument("--to", dest="end", type=date.fromisoformat, default=date(2026, 9, 30))
     args = p.parse_args(argv)
     lake = Lake(os.environ.get("SMT_LAKE_PATH", "data/lake"))
     if args.cmd == "rebuild" and args.dataset == "segment_values":
@@ -157,6 +232,28 @@ def main(argv: list[str] | None = None) -> None:
         return
     if args.cmd == "top-holdings":
         print_top_holdings(lake, args.n)
+        return
+    if args.cmd == "eps-check":
+        isins = None
+        if args.symbol:
+            iid = symbol_to_isin(lake).get(args.symbol.upper())  # holdings and the Nifty 100 list
+            if not iid:
+                raise SystemExit(f"{args.symbol}: not in your holdings or the stored index lists")
+            isins = [iid]
+        print_eps_check(lake, isins)
+        return
+    if args.cmd == "download-list":
+        hold = top_holdings(lake, args.n)
+        if not hold:
+            raise SystemExit("No holdings stored. Run: python -m smt.kite_cli holdings")
+        rows = download_list(hold, {i: loaded_quarters(lake, i) for i, _, _ in hold}, args.start, args.end)
+        today = date.today()
+        text = render_download_list(rows, args.start, args.end, today)
+        os.makedirs("reports", exist_ok=True)
+        path = f"reports/download_list_{today}.md"
+        with open(path, "w") as f:
+            f.write(text)
+        print(text + f"\nSaved {path} (reports/ is not in git).")
         return
     if args.cmd == "results":
         load_results(lake, args.paths, args.isin, args.broadcast)

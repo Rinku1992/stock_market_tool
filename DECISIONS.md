@@ -2101,3 +2101,62 @@ Newest at the bottom. One entry per choice, with the reason.
   4. RISK, fixed: on a non-200 reply the script exited without passing the status to the site guard; it now prints
      DalalOS's message (key masked), calls check_response (login, payment, block or rate-limit statuses stop as
      SiteBlocked), then exits.
+
+
+## TMPV EPS check and the EPS hand check (24 Dec 2026)
+
+- **What the filing says (raw XBRL INTEGRATED_FILING_INDAS_1574923_14112025041850_WEB.xml, consolidated, sha256
+  0b15b25e...).** Quarter Jul to Sep 2025 (context OneD) / six months Apr to Sep 2025 (FourD), INR per share:
+  basic EPS continuing -17.50 / -10.67, discontinued 0 / 3.82, continuing and discontinued (total) -17.50 / -6.85;
+  diluted the same except H total -6.84 and H continuing -10.66. Profit from continuing operations -6,406 / -3,914
+  crore; from discontinued operations after tax +82,616 / +84,022 crore; profit for the period 76,248 / 80,251 crore;
+  owners' share 76,170 / 80,094 crore. No weighted share count is filed; paid-up capital Rs 737 crore, face value Rs 2:
+  368.50 crore shares.
+- **Hand check (EPS x 368.50 crore shares against the profit).** Continuing: -17.50 -> -6,449 crore against -6,406
+  (0.7%), H -10.67 -> -3,932 against -3,914: consistent. Discontinued: 0 against 82,616 crore; H 3.82 -> 1,408 crore
+  against 84,022 crore (1,408 is the April to June discontinued profit, 84,022 - 82,616 = 1,406). Total: -17.50 against
+  owners' profit of 76,170 crore (implied 206.70); H -6.85 against 80,094 crore (implied 217.35). The filed EPS leaves
+  out the Q2 demerger gain in discontinued operations; the same pattern runs through the 9 months to Dec 2025 (-16.32)
+  and FY26 (-0.61).
+- **What we store and who reads it.** `eps_basic` / `eps_diluted` are mapped from
+  ...EarningsLossPerShareFromContinuingAndDiscontinuedOperations, the total line, as named; the continuing and
+  discontinued lines are already stored as `xbrl:` rows. So "eps" does not hold continuing EPS under a plain name, and no
+  new line names are needed. Nothing in the engine reads EPS: P/E is market value / 12-month owners' profit
+  (`net_profit_owners`), and no page shows EPS, so there is no page label to change.
+- **No corrected row appended (stop rule: a needed input is not verified).** The stored rows equal the filing. The
+  right total EPS is not in any document we hold: profit / closing shares (206.70) is our estimate, not the weighted
+  figure the company would print, and storing it as eps_basic would put a number of ours in a filed line (hard rules 7
+  and 8). The owner can download the Q2 FY26 results PDF (Tata Motors, 14 Nov 2025); if it prints a different EPS, a
+  corrected row is appended from it. The financials dataset has no owner-correction path yet: that would be built then.
+- **EPS hand check, kept as a data office tool** (`smt.data.eps_check`, `python -m smt.data_cli eps-check [--symbol]`).
+  Implied EPS = profit / (paid-up capital / face value): total vs owners' profit (standalone: profit for the period);
+  continuing vs owners' profit - discontinued profit; discontinued vs discontinued profit. Passes within 5% or Rs 0.10
+  (closing shares, not weighted; discontinued profit may include a minority share): it finds a missing gain or a wrong
+  sign, not rounding. When paid-up capital disagrees with balance-sheet share capital of the same date by more than 2%,
+  the balance-sheet figure is used (valuation's rule). A first version set continuing EPS against group profit and failed
+  every stock with a minority interest (RELIANCE, ASHOKLEY, GODREJPROP, FINCABLES, M&MFIN); fixed before use.
+  Missing profit, capital or face value: "not checked", never zero. Filed values are never changed by it.
+- **Every stored period (24 Dec 2026):** 72 periods, 9 stocks, 432 EPS lines: 416 pass, 16 fail, 0 not checked. Only
+  TMPV has discontinued operations (Sep 2025 Q and H, Dec 2025 nine months, FY26) and all 16 failures are its total and
+  discontinued lines in those periods; its continuing lines pass.
+- **Download list** (`python -m smt.data_cli download-list`, writes reports/download_list_<date>.md, not in git): per
+  holding, quarter ends Sep 2025 to Sep 2026 with no consolidated results loaded, the NSE Integrated Filing page and the
+  `data_cli results` command. No rupee values or holding shares. Funds (ISIN starting INF) are listed as not
+  applicable. `gaps` is a price-jump check, not a results check, so this new command is the closest to the request.
+  24 Dec 2026: 57 files for 13 holdings (11 holdings with none loaded, ASHOKLEY and TMPV missing Sep 2026).
+- **Open items found on the way (not fixed here: one task only).**
+  - RISK: TMPV P/E 1.3x and earnings yield 74.6% as of 13 Nov 2026: the 12-month owners' profit (79,242 crore, to Jun
+    2026) includes the 82,616 crore demerger gain in discontinued operations; "core" P/E (before exceptional items) is
+    also 1.3x because the gain is not an exceptional item. Needs a profit-from-continuing-operations basis under a new
+    feature name (val_pe keeps its meaning). Owner to decide.
+  - RISK: GODREJPROP's Sep 2026 filing gives paid-up capital Rs 5 crore against Rs 150.61 crore on its balance sheet.
+    Valuation already uses the balance sheet figure, but the review's number re-checker (`review.py`, market value)
+    does not, so it recomputes market value as Rs 1,849 crore against 55,702 and vetoes all three horizons for
+    GODREJPROP (a false veto; no call would be made anyway, weights are 0).
+  - Banks (HDFCBANK) file a banking results format our parser has not read yet (not verified).
+- **Red team (24 Dec 2026): no BLOCK, two RISK items, both logged (no code change).**
+  1. RISK, logged: the discontinued EPS check divides discontinued profit including any minority share by the
+     closing share count, so it is rough by design. For TMPV it does not matter: the Q2 minority share is 78 crore
+     against 82,616 crore (raw ProfitOrLossAttributableToNonControllingInterests, OneD = 780,000,000).
+  2. RISK, logged above for the owner: TMPV P/E 1.3x includes the demerger gain; GODREJPROP's review veto is false
+     (review.py uses the filed paid-up capital of Rs 5 crore).
