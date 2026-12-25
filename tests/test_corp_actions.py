@@ -136,3 +136,31 @@ def test_real_registry_file_parses():
     rows = CorporateActionsRegistry().parse(CorporateActionsRegistry().fetch())
     tmpv = next(r for r in rows if r["instrument_id"] == "INE155A01022")
     assert (tmpv["ex_date"], tmpv["action_type"], tmpv["prev_close"], tmpv["ref_price"]) == (EX, "demerger", 660.75, 400.0)
+
+
+def test_later_split_not_yet_in_the_stored_rows_is_not_used():
+    # the same demerger, but the stored rows were written before a 2:1 split that is already in the registry:
+    # closes are not halved (500 before, 396 on the day; 800 before the split, 400 after it, as traded)
+    b = bars([500.0, 500.0, 396.0, 800.0, 400.0])
+    dem, split = ev(b[2].d, "demerger", 660, 400), ev(b[4].d, "split", 800, 400)
+    got = adjust(b[:3], [dem], [dem, split], full=b)  # as of the demerger day; the full stored rows show no split
+    assert got[0].close == pytest.approx(400.0)  # factor 400 / 500, not 200 / 500
+    halved = bars([250.0, 250.0, 198.0, 400.0, 200.0])  # stored after the split: the split is carried
+    got = adjust(halved[:3], [dem], [dem, split], full=halved)
+    assert got[0].close == pytest.approx(200.0) and got[2].close / got[1].close - 1 == pytest.approx(-0.01)
+
+
+def test_later_demerger_gives_a_warning_on_the_page(tmp_path):
+    from smt.data_office import adjusted_lines
+    closes = [500.0] * 13 + [396.0, 400.0]
+    lake, days = _lake(tmp_path, closes)
+    path = tmp_path / "corporate_actions.json"
+    base = {"symbol": "TMPV", "instrument_id": "INETMPV", "ratio": "1:1", "sources": ["example: test"],
+            "added_on": "2026-12-25"}
+    path.write_text(json.dumps({"name": "c", "version": "t", "actions": [
+        {**base, "ex_date": str(EX), "type": "demerger", "previous_close": 660.0, "reference_price": 400.0},
+        {**base, "ex_date": "2026-03-02", "type": "merger", "previous_close": 100.0, "reference_price": 90.0}]}))
+    ingest(CorporateActionsRegistry(path), lake)
+    clear_actions(lake)
+    line, = adjusted_lines(lake, "INETMPV", date(2025, 10, 20))  # the merger is after as_of: one line
+    assert line.endswith("warning: a later merger on 2026-03-02 is not put on the stored basis, so this factor may be off")

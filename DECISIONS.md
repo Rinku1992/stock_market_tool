@@ -2438,3 +2438,17 @@ Owner's rule: stored data only; no live market, no refresh, no downloads. Code o
     own returns and every view are unchanged.
   - All 100 Nifty 100 members' market activity analysts compared: only the 9 auto members changed. Engine on the 9
     stocks with filings: only TMPV's cw_ features changed; no verdict changed.
+- **Red team (25 Dec 2026): no BLOCK, five RISK items; two fixed, three logged.**
+  1. RISK, fixed: the later-split scaling assumed the stored rows already carry every later registry split or bonus
+     (a split added before Kite's history is pulled again would have halved TMPV's reference). Now a later split or
+     bonus scales the reference only when the stored closes show it applied: the stored close before its ex-date is
+     nearer (in log terms) to previous close x its factor than to the previous close as traded. Test.
+  2. RISK, fixed (warning): a later demerger or merger of the same stock is not put on the stored basis; the page line
+     now says "warning: a later <type> on <date> is not put on the stored basis, so this factor may be off". Test.
+  3. RISK, logged (owner to supply): the registry holds the source sites and what they said, not page URLs (the chat
+     did not give them). Field `sources`; add the URLs when known.
+  4. RISK, logged (owner's rule): published_at is the ex-date (09:00 India time), not the day the entry was added
+     (25 Dec 2026), so back-tests over 14 Oct 2025 to 24 Dec 2026 now use the adjusted TMPV series; calibration runs
+     before 25 Dec are not re-runnable byte for byte. No calibration result changed in weight (all 0).
+  5. RISK, logged: volume is not adjusted, so traded value over days before an event uses adjusted closes (TMPV about
+     12% lower for days before 14 Oct 2025; outside today's 60-day window).
