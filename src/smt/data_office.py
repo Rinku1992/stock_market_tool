@@ -202,6 +202,7 @@ class Grades:
     fundamentals: DataGrade
     reasons: list[str]
     table: list[Row] = field(default_factory=list)
+    adjusted: list[str] = field(default_factory=list)  # "Prices adjusted for" lines (corporate action registry)
 
 
 def price_grade(s: Snapshot) -> tuple[DataGrade, str]:
@@ -250,4 +251,20 @@ def office(lake, iid: str | None, as_of: date) -> Grades:
     """The data office for one stock: snapshot, then grades and the freshness table."""
     if lake is None:
         return Grades(B, B, B, ["no data lake: data not graded (test or dry run); grade B by default"], [])
-    return grade(collect(lake, iid, as_of))
+    g = grade(collect(lake, iid, as_of))
+    g.adjusted = adjusted_lines(lake, iid, as_of)
+    return g
+
+
+def adjusted_lines(lake, iid: str | None, as_of: date) -> list[str]:
+    """One line per registry event applied to this stock's prices as of as_of."""
+    from smt.data.prices import applied, events, later_unhandled
+
+    out = []
+    for e, x, bar in applied(lake, iid, as_of):
+        src = e.details.split(" Sources: ", 1)[1] if " Sources: " in e.details else "source not recorded"
+        warn = "".join(f"; warning: a later {w.action_type} on {w.ex_date} is not put on the stored basis, so this "
+                       "factor may be off" for w in later_unhandled(e, events(lake, iid)))
+        out.append(f"{e.action_type}, ex-date {e.ex_date}: closes before it x {x:.4f} (reference price "
+                   f"{e.ref_price:,.2f} / stored close {bar.close:,.2f} on {bar.d}); source: {src}{warn}")
+    return out
