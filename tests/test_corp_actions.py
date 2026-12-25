@@ -194,12 +194,12 @@ def test_guard_reads_ingestion_from_the_lake_and_is_strict(tmp_path):
     # stored rows ingested 1 Nov 2025 (see _lake); a later 2:1 split in the registry
     from smt.data.prices import applied
     closes = [500.0] * 13 + [396.0, 400.0]
-    lake, days = _lake(tmp_path, closes)
-    path = tmp_path / "corporate_actions.json"
     base = {"symbol": "TMPV", "instrument_id": "INETMPV", "ratio": "1:1", "sources": ["example: test"],
             "added_on": "2026-12-25"}
 
-    def load(split_ex):
+    def load(split_ex):  # a fresh lake per case, so only one later split is in the registry
+        lake, _ = _lake(tmp_path / split_ex, closes)
+        path = tmp_path / split_ex / "corporate_actions.json"
         path.write_text(json.dumps({"name": "c", "version": "t", "actions": [
             {**base, "ex_date": str(EX), "type": "demerger", "previous_close": 660.0, "reference_price": 400.0},
             {**base, "ex_date": split_ex, "type": "split", "ratio": "2:1", "previous_close": 800.0,
