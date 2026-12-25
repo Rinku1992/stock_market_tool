@@ -202,6 +202,34 @@ def write_weights(unit: str, doc: dict, folder: Path = WEIGHTS_DIR) -> Path:
     return path
 
 
+MARKET_WIDE = ("breadth",)  # analysts that give every stock the same view on a date
+
+
+def index_forward_by_view(index_bars, views: dict[date, str]) -> dict[tuple[str, str], list[float]]:
+    """Information only, not a rule: the index's own forward return (FWD_DAYS trading days) after each date's
+    market-wide view. {(horizon, view): [returns]}; dates without enough future are left out."""
+    from smt.backtest import FWD_DAYS
+
+    pos = {b.d: i for i, b in enumerate(index_bars)}
+    out: dict[tuple[str, str], list[float]] = {}
+    for d, v in sorted(views.items()):
+        i = pos.get(d)
+        if i is None:
+            continue
+        for h, n in FWD_DAYS.items():
+            if i + n < len(index_bars):
+                out.setdefault((h.value, v), []).append(index_bars[i + n].close / index_bars[i].close - 1)
+    return out
+
+
+def print_index_forward(name: str, got: dict[tuple[str, str], list[float]]) -> None:
+    from statistics import median
+
+    print(f"\nInformation only (not a rule, not a calibration): Nifty 50 forward return after {name}'s month-end views")
+    for (h, v), xs in sorted(got.items()):
+        print(f"  {h:5} {v:8} months={len(xs):3}  median {median(xs):+.1%}  share up {sum(x > 0 for x in xs) / len(xs):.0%}")
+
+
 def print_table(results: dict[str, dict[Horizon, Cell]]) -> None:
     print(f"{'analyst':16} {'horizon':7} {'pos':>5} {'neg':>5} {'edge':>9} {'stable':>6} {'shuffle':>8} {'weight':>6}"
           f"   {'edge, Nifty above 200d':>23} {'below 200d':>18}")
@@ -264,12 +292,20 @@ def main(argv: list[str] | None = None) -> None:
     print("  views, neutral included. For information only: not used in the weights yet.")
     for a, cells in results.items():
         print(f"- {a}: " + " ".join(f"{h.value}: {c.why}" for h, c in cells.items()))
+    for name in [a for a in analysts if a in MARKET_WIDE]:
+        from smt.analysts.market_activity import market_breadth
+        from smt.backtest import month_ends
+
+        idx = load_bars(lake, BENCHMARK, _FAR)
+        views = {d: b["view"] for d in month_ends([x.d for x in idx]) for b in [market_breadth(lake, d)] if b}
+        print_index_forward(name, index_forward_by_view(idx, views))
     if args.write:
         path = write_weights(args.unit, weights_doc(args.unit, results, date.today().isoformat(), source))
         version = json.loads(path.read_text())["version"]
         print(f"\nSaved weights version {version} to {path}. The old version is in {path.parent / 'history'}.")
     else:
-        print("\nNot saved. Run again with --write to save these weights.")
+        print("\nNot saved." + (" A test of some analysts (--only) is never saved: a weights version covers the "
+                                 "whole unit." if args.only else " Run again with --write to save these weights."))
 
 
 if __name__ == "__main__":

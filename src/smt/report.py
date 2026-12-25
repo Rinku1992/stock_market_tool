@@ -467,7 +467,8 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
     if p200 is not None:
         when = _find(br, r"Market breadth on " + _DATE)
         before = _find(br, r"above their 200-day average \(\d+% on " + _DATE)
-        extra = [f"{feat('br_pct_above_200d_20d_ago'):.0%} on {before}" if before else None,
+        ago = feat("br_pct_above_200d_20d_ago")
+        extra = [f"{ago:.0%} on {before}" if before and ago is not None else "20 trading days earlier not available",
                  f"{feat('br_pct_above_50d'):.0%} above their 50-day average",
                  f"advance-decline over 20 trading days {feat('br_ad_change_20d'):+.0f}",
                  f"new 52-week highs minus lows {feat('br_new_highs_minus_lows'):+.0f}"]

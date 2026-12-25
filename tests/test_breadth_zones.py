@@ -79,9 +79,10 @@ SERIES = {  # last close vs earlier ones
 
 def _lake(tmp_path):
     lake = Lake(tmp_path / "lake")
-    days = [AS_OF - timedelta(days=N - 1 - i) for i in range(N)]
+    n = N
+    days = [AS_OF - timedelta(days=n - 1 - i) for i in range(n)]
     rows = []
-    for iid, closes in [("IDX:NIFTY50", [1000.0] * N)] + [(f"INE{s}", c) for s, c in SERIES.items()]:
+    for iid, closes in [("IDX:NIFTY50", [1000.0] * n)] + [(f"INE{s}", c[-n:]) for s, c in SERIES.items()]:
         for d, c in zip(days, closes):
             rows.append({"instrument_id": iid, "exchange": "NSE", "trade_date": d, "price_basis": "adjusted",
                          "open": c, "high": c, "low": c, "close": c, "volume": 1_000_000, "source": "t",
@@ -157,3 +158,33 @@ def test_calibrate_only_refuses_write_and_unknown_names(capsys):
     with pytest.raises(SystemExit):
         main(["market_activity", "--index", "IDX:NIFTY100", "--only", "breadth,nope"])
     assert "not in market_activity: nope" in capsys.readouterr().err
+
+
+def test_breadth_earlier_value_missing_is_not_available_and_neutral(tmp_path, monkeypatch):
+    # 210 days per stock: 200-day averages today, but not 20 trading days earlier (only 190 closes then)
+    monkeypatch.setattr(ma, "MIN_UNIVERSE", 5)
+    monkeypatch.setattr("smt.assumptions.load_sector_map", lambda *a, **k: {})
+    monkeypatch.setattr(__import__(__name__), "N", 210)
+    lake = _lake(tmp_path)
+    store = FeatureStore()
+    r = ma.breadth(AnalystContext(symbol="AAA", as_of=AS_OF, store=store, lake=lake, instrument_id="INEAAA"))
+    assert "(not available: under 10 members had 200 days on 2026-06-10)" in r.finding
+    assert all(v.direction.value == "neutral" for v in r.views)
+    assert store.get_feature_asof("INEAAA", "br_pct_above_200d_20d_ago", AS_OF) is None
+
+
+def test_index_forward_by_view_round_numbers():
+    from smt.calibrate import index_forward_by_view
+    from smt.data.prices import Bar
+    bars = [Bar(date(2020, 1, 1) + timedelta(days=i), 100.0 + i, 1) for i in range(600)]
+    got = index_forward_by_view(bars, {bars[0].d: "positive", bars[100].d: "negative"})
+    assert got[("short", "positive")] == [pytest.approx(184 / 100 - 1)]  # 84 days later: 184
+    assert got[("mid", "negative")] == [pytest.approx(389 / 200 - 1)]  # 189 days after 200
+    assert got[("long", "positive")] == [pytest.approx(600 / 100 - 1)]  # 500 days later: 599 + 1
+    assert ("long", "negative") not in got  # 100 + 500 is past the last bar
+
+
+def test_calibrate_only_message_never_suggests_write():
+    import inspect
+    from smt import calibrate
+    assert "A test of some analysts (--only) is never saved" in inspect.getsource(calibrate.main)

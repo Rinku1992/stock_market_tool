@@ -2291,7 +2291,7 @@ Owner's rule (25 Dec 2026): stored data only; no live market, no price refresh, 
     nothing and the median-stock benchmark removes the market move it is trying to time. It cannot pass this test by
     construction. Printed for information only, not a rule: the Nifty 50's own forward return after positive and
     negative breadth dates.
-- **Details settled while building, before the run:** both analysts need 200 closes (as price_structure); breadth
+- **Details settled while building (written down after the rules commit dffa122, in the code commit f162d58; the repo cannot prove they came before the run, though they were set before the first calibration run):** both analysts need 200 closes (as price_structure); breadth
   counts members whose last price is at most 10 days old (as momentum); the advance-decline change is the sum over
   the last 20 Nifty 50 trading days of (members up - members down); "within 3%" is computed as close <= support x 1.03
   and resistance <= close x 1.03 (so exactly 3% counts); a zone at the close is support. Breadth's evidence is the
@@ -2311,10 +2311,18 @@ Owner's rule (25 Dec 2026): stored data only; no live market, no price refresh, 
   negative cases). Price zones: edge +1.0 point, but negative in the first period and it beats only 86% of shuffles
   (needs 95%). Regime (report only): +2.1 points with the Nifty above its 200-day average, -0.5 below. Weights are
   not written; both analysts have no weight (a missing weight counts as 0), so no call changes.
-- **Information only (not a rule, not a calibration):** Nifty 50 median forward return after month-end breadth views:
+- **Information only (not a rule, not a calibration; printed by `smt.calibrate` for market-wide analysts, function index_forward_by_view, tested):** Nifty 50 median forward return after month-end breadth views:
   short: positive +1.9% (13 months), neutral +0.9% (29), negative +8.6% (4); mid: positive +8.3% (13), neutral +2.4%
   (25), negative +8.4% (3). Too few months, and survivorship tilts it; nothing is read from it.
 - **Engine check (9 stocks with filings, as of 13 Nov 2026, throwaway store):** no existing feature and no verdict
   changed; only the new br_ and pz_ features were added.
 - **Not done (owner to decide):** the short-horizon committee (assumptions/committee_map.json) does not list breadth
   or price_zones yet; adding them is a new committee map version.
+- **Red team (25 Dec 2026): no BLOCK, four RISK items, all fixed.**
+  1. breadth crashed (formatting a missing value) on dates where 94 members had 200 days but the date 20 trading days
+     earlier had not (2022-09-03 to 2022-09-27). Now the earlier value needs 10+ members with 200 days too (a change
+     made after the run), else it prints "not available" and the view is neutral; the page says so. Calibration re-run:
+     the same table and the same information figures. Test.
+  2. The information figures came from a scratch script: now committed in smt.calibrate, with a test.
+  3. The details above were not in the rules commit: said so above.
+  4. `--only` ended with "Run again with --write": now says a test of some analysts is never saved.

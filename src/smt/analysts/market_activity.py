@@ -221,7 +221,9 @@ def market_breadth(lake, as_of) -> dict | None:
                 sectors.setdefault(sec, []).append(closes)
         p200, n200 = lv.share_above(now, 200)
         p50, n50 = lv.share_above(now, 50)
-        b200, _ = lv.share_above(then, 200)
+        b200, nb = lv.share_above(then, 200)
+        if nb < MIN_UNIVERSE:
+            b200 = None  # too few members with 200 days on the earlier date: not available, view neutral
         if n200 >= MIN_UNIVERSE:
             sec = {s: lv.share_above(c, 200) for s, c in sectors.items() if len(c) >= MIN_SECTOR}
             out = {"date": idx[-1].d, "before": before, "n": len(now), "n200": n200, "n50": n50, "pct200": p200,
@@ -251,7 +253,9 @@ def breadth(ctx: AnalystContext) -> AnalystReport:
                      "br_new_highs_minus_lows": b["highs"] - b["lows"], "br_sector_pct_above_200d": own[0] if own else None})
     secs = "; ".join(f"{s} {p:.0%} (n={n})" for s, (p, n) in sorted(b["sectors"].items(), key=lambda x: -x[1][0]))
     finding = (f"Market breadth on {b['date']} ({BREADTH_INDEX} members, today's stored list; {b['n200']} with 200 days): "
-               f"{b['pct200']:.0%} above their 200-day average ({b['pct200_before']:.0%} on {b['before']}), "
+               f"{b['pct200']:.0%} above their 200-day average ("
+               + (f"{b['pct200_before']:.0%}" if b["pct200_before"] is not None else "not available: under 10 members had "
+                  "200 days") + f" on {b['before']}), "
                f"{b['pct50']:.0%} above their 50-day average. Advance-decline over the last 20 trading days "
                f"{b['ad_20d']:+d}. New 52-week highs minus lows {b['highs'] - b['lows']:+d} ({b['highs']} highs, "
                f"{b['lows']} lows, of {b['n_hl']}).")
