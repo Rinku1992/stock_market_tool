@@ -120,3 +120,54 @@ def test_page_row_falls_back_when_discontinued_line_not_filed(tmp_path, coc):  #
     state, store, _ = clean_run(tmp_path)  # the test filings carry no discontinued line
     md = to_markdown(build_page(state, store, "abc"))
     assert "Core profit (before exceptional items; discontinued operations not filed, not removed)" in md
+
+
+# ------------------------------------------- old core features (company-identified items only) vs the _ex_disc ones
+
+from test_adjustments import build, feat  # noqa: E402,F401  (build is a fixture)
+from test_core_profit import DEC24, JUN25, row, run_all  # noqa: E402
+
+LAND = row(DEC24, 40, "one_time", "other_income", after=30, ref="land")  # after-tax 30 comes out of core
+
+
+def test_one_offs_and_discontinued_operations(build):  # noqa: F811
+    # owners' profit 140 x 3 + 540 = 960, of which 400 is a discontinued gain; land sale +30 after tax
+    ctx = build([LAND], extra=with_discontinued(400, 540, 550))
+    r = run_all(ctx)
+    assert feat(ctx, "ep_core_profit") == pytest.approx(930 * CR)  # old meaning: 960 - 30
+    assert feat(ctx, "ep_core_profit_ex_disc") == pytest.approx(530 * CR)  # 960 - 30 - 400
+    assert feat(ctx, "val_pe_core_low") == pytest.approx(2800 / 930)
+    assert feat(ctx, "val_pe_core_ex_disc_low") == feat(ctx, "val_pe_core_ex_disc_high") == pytest.approx(2800 / 530)
+    assert feat(ctx, "val_roe_core") == pytest.approx(930 / 2600)
+    assert feat(ctx, "val_roe_core_ex_disc") == pytest.approx(530 / 2600)
+    n = "core, excluding company-identified items and discontinued operations"
+    assert f"Profit, {n}: Rs 530 crore" in r["earnings_power"].finding
+    assert f"P/E, {n}, 5.3x" in r["relative_valuation"].finding  # 2,800 / 530
+    assert f"ROE, {n}: 20.4%" in r["capital_returns"].finding  # 530 / 2,600
+
+
+def test_neither_one_offs_nor_discontinued_operations(build):  # noqa: F811
+    # an unverified row only, and the discontinued line filed as 0: both versions equal reported owners' profit
+    ctx = build([row(JUN25, 40, "one_time", "other_income", after=30, verified=False)],
+                extra={n: {"facts": [(DISC, 0)]} for n in ("sep24", "dec24", "mar25", "jun25", "sep25")})
+    run_all(ctx)
+    for old, new in (("ep_core_profit", "ep_core_profit_ex_disc"), ("val_pe_core_low", "val_pe_core_ex_disc_low"),
+                     ("val_pe_core_high", "val_pe_core_ex_disc_high"), ("val_roe_core", "val_roe_core_ex_disc")):
+        assert feat(ctx, old) is not None and feat(ctx, old) == pytest.approx(feat(ctx, new))
+    assert feat(ctx, "ep_core_profit_ex_disc") == pytest.approx(560 * CR)
+
+
+def test_missing_discontinued_line_with_one_offs_is_not_filed(build):  # noqa: F811
+    ctx = build([LAND])  # the test filings carry no discontinued line
+    f = run_all(ctx)["earnings_power"].finding
+    assert "profit from discontinued operations not filed for" in f and "not removed (not checked)" in f
+    assert feat(ctx, "ep_core_profit") == pytest.approx(530 * CR)  # old meaning, as before
+
+
+def test_missing_discontinued_line_stores_no_ex_disc_feature(build):  # noqa: F811
+    ctx = build([LAND])  # no discontinued line: the _ex_disc features are missing, never the old value counted as 0
+    run_all(ctx)
+    for n in ("ep_core_profit_ex_disc", "val_pe_core_ex_disc_low", "val_pe_core_ex_disc_high", "val_roe_core_ex_disc",
+              "val_pe_core_ex_disc"):
+        assert feat(ctx, n) is None
+    assert feat(ctx, "val_pe_core_low") == pytest.approx(2800 / 530)  # the old feature is still there

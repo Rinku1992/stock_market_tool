@@ -2211,3 +2211,33 @@ Newest at the bottom. One entry per choice, with the reason.
      comprehensive income, EPS or tax). Test.
   3. RISK, fixed: the page row "Core profit" read only the new feature, so it went blank when the discontinued line is
      not filed. It now falls back to the old figure, labelled "discontinued operations not filed, not removed". Test.
+
+
+## Core feature names: old meaning restored, _ex_disc features added (25 Dec 2026)
+
+- **Owner's decision (chat, 24 Dec 2026): follow Part D.** f4fb541 widened the company-identified core features to
+  also remove profit from discontinued operations. Restored: ep_core_profit (and _low/_high), val_pe_core_low/high,
+  val_earnings_yield_core_low/high, val_roe_core (and _low/_high) are again company-identified items only, exactly as
+  before f4fb541. Closes red team RISK 1 of 24 Dec.
+- **New features, wider meaning (also without discontinued operations, owners' share else the full figure):**
+  ep_core_profit_ex_disc (and _low/_high), val_pe_core_ex_disc_low/high, val_earnings_yield_core_ex_disc_low/high,
+  val_roe_core_ex_disc (and _low/_high). The 24 Dec features val_pe_core_ex_disc, val_core_owners_profit_ex_disc_ttm,
+  val_core_profit_ex_disc_ttm and val_earnings_yield_core_ex_disc are unchanged.
+- **Page and text** show the _ex_disc version, labelled "core, excluding company-identified items and discontinued
+  operations" (table rows for owners' profit, P/E and ROE, the two direction rows, and the analyst sentences). The old
+  features are stored, not printed.
+- **Readers changed:** only the page (smt.report). Committees, sentinel and scan read no core feature (checked by
+  grep on 25 Dec), so nothing changed there.
+- **Check (engine run, all 9 stocks, as of 13 Nov 2026, throwaway store):** every old feature equals its value before
+  f4fb541 (0 differences); for the 8 stocks without discontinued operations each _ex_disc feature equals its old one
+  (TITAN: 8 pairs; TMPV, ASHOKLEY, FINCABLES, NYKAA, TCS, GODREJPROP, M&MFIN: 2; RELIANCE: none, its owners' profit is missing for the last 4 quarters); TMPV _ex_disc as in f4fb541: core owners' profit Rs 753 crore, core P/E 141.0x. No
+  verdict changed against f4fb541.
+- **Discontinued line not filed:** no _ex_disc feature is stored (missing is never zero). The old core is printed under
+  its own label, and the page row reads "core (company-identified items removed; discontinued operations not filed,
+  not removed)".
+- **Red team (25 Dec 2026): no BLOCK, three RISK items; two fixed, one logged.**
+  1. RISK, fixed: with the discontinued line not filed, the _ex_disc features were stored equal to the old ones
+     (`discontinued or 0.0` in one_offs.core). Now not stored, as above. Test.
+  2. RISK, fixed: the pair count in this section named RELIANCE wrongly (it has no core feature: owners' profit missing).
+  3. RISK, logged: the "core profit ... not computed" gap line now comes from the printed (_ex_disc) core, not the old
+     one. Both are computed or skipped together today (same inputs plus one filed line), so no text differs.
