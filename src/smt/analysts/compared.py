@@ -86,8 +86,9 @@ def compared_to_what(ctx: AnalystContext) -> AnalystReport:
                 continue
             parts.append(_line(name, m, years))
             w = f"{years}y"
-            feats.update({f"cw_ret_{w}": m["ret"], f"cw_vol_{w}": m["vol"], f"cw_mdd_{w}": m["mdd"],
-                          f"cw_{key}_ret_{w}": m["bench_ret"], f"cw_{key}_excess_{w}": m["excess"],
+            if key == "nifty":  # the stock's own figures: on the dates it shares with the Nifty 50 only
+                feats.update({f"cw_ret_{w}": m["ret"], f"cw_vol_{w}": m["vol"], f"cw_mdd_{w}": m["mdd"]})
+            feats.update({f"cw_{key}_ret_{w}": m["bench_ret"], f"cw_{key}_excess_{w}": m["excess"],
                           f"cw_{key}_vol_{w}": m["bench_vol"], f"cw_{key}_mdd_{w}": m["bench_mdd"],
                           f"cw_{key}_beta_{w}": m["beta"], f"cw_{key}_roll_best_{w}": m["roll_best"],
                           f"cw_{key}_roll_worst_{w}": m["roll_worst"]})

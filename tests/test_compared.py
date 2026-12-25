@@ -65,11 +65,13 @@ def test_years_back_on_29_february():
 
 # ---------------------------------------------------------------- the analyst on a made-up lake
 
-def _write(lake, series: dict[str, list[float]], n: int):
+def _write(lake, series: dict[str, list[float]], n: int, skip_last=()):
     days = [END - timedelta(days=n - 1 - i) for i in range(n)]
     rows = []
     for iid, closes in series.items():
         for d, c in zip(days[-len(closes):], closes):
+            if iid in skip_last and d == END:
+                continue
             rows.append({"instrument_id": iid, "exchange": "NSE", "trade_date": d, "price_basis": "adjusted", "open": c,
                          "high": c, "low": c, "close": c, "volume": 1000, "source": "t", "source_ref": None,
                          "published_at": datetime(d.year, d.month, d.day, 10, tzinfo=UTC),
@@ -141,7 +143,7 @@ def test_page_tables_from_features():
     from smt.report import cw_tables
     vals = {"cw_ret_1y": 0.2, "cw_nifty_ret_1y": 0.1, "cw_nifty_excess_1y": 0.1, "cw_nifty_beta_1y": 2.0}
     (head, rows), = cw_tables(vals.get)  # no 3-year features: one table only
-    assert head == ["1 year", "Stock", "Nifty 50", "Sector basket"]
+    assert head == ["1 year", "Stock (on Nifty 50 dates)", "Nifty 50", "Sector basket"]
     assert rows[0] == ["Price return", "+20.0%", "+10.0%", "not available"]
     assert rows[1] == ["Stock's excess return over it", "-", "+10.0%", "not available"]
     assert rows[4] == ["Stock's beta to it", "-", "2.00", "not available"]
@@ -179,3 +181,22 @@ def test_portfolio_page_has_the_one_year_excess_column(tmp_path):
     md = portfolio_markdown(page)
     assert "| Holding | Weight | Risk share | Sector | Gain | 1-year excess vs Nifty 50 |" in md
     assert PF_COLS[5] == "1-year excess vs Nifty 50"
+
+
+def test_stock_figures_come_from_the_nifty_dates_only(tmp_path, monkeypatch):
+    monkeypatch.setattr("smt.assumptions.load_sector_map", lambda *a, **k: {})
+    lake = Lake(tmp_path / "lake")
+    n = 400
+    flat, up = [100.0] * n, [100.0] * (n - 1) + [200.0]
+    series = {"IDX:NIFTY50": flat, "INEXXX": up, **{f"INE{s}": flat for s in ("AAA", "BBB", "CCC", "DDD", "EEE")}}
+    _write(lake, series, n, skip_last=("IDX:NIFTY50",))  # the Nifty has no close on the last day
+    _members(lake, {s: "Tech" for s in ("XXX", "AAA", "BBB", "CCC", "DDD", "EEE")})
+    store = FeatureStore()
+    r = compared_to_what(_ctx(lake, "XXX", store))
+    f = lambda k: (store.get_feature_asof("INEXXX", k, END) or {}).get("value")  # noqa: E731
+    assert f"Against the Nifty 50: no benchmark close on {END}, not computed." in r.finding
+    assert f("cw_sector_excess_1y") == pytest.approx(1.0)  # the basket pass still runs
+    assert f("cw_ret_1y") is None  # not taken from the sector pass
+    from smt.report import cw_tables
+    (head, rows), = cw_tables(f)
+    assert rows[0][1:] == ["not available", "not available", "+0.0%"]

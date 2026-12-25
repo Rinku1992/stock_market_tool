@@ -195,7 +195,7 @@ def cw_tables(feat) -> list[tuple[list[str], list[list[str]]]]:
     feature is left out (the note says why)."""
     out = []
     for w, title in (("1y", "1 year"), ("3y", "3 years, a year")):
-        if feat(f"cw_ret_{w}") is None:
+        if all(feat(f"cw_{k}_ret_{w}") is None for k in ("nifty", "sector")):
             continue
 
         def cell(name, fmt="spct"):
@@ -211,7 +211,7 @@ def cw_tables(feat) -> list[tuple[list[str], list[list[str]]]]:
                 ["Stock's beta to it", "-", cell(f"cw_nifty_beta_{w}", "r2"), cell(f"cw_sector_beta_{w}", "r2")],
                 ["Stock's best rolling 1-year excess over it", "-", cell(f"cw_nifty_roll_best_{w}"), cell(f"cw_sector_roll_best_{w}")],
                 ["Stock's worst rolling 1-year excess over it", "-", cell(f"cw_nifty_roll_worst_{w}"), cell(f"cw_sector_roll_worst_{w}")]]
-        out.append(([f"{title}"] + CW_HEAD[1:], rows))
+        out.append(([f"{title}", "Stock (on Nifty 50 dates)"] + CW_HEAD[2:], rows))
     return out
 
 def build_page(state: dict, store, version: str, facts: list[dict] | None = None) -> Page:

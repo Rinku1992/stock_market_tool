@@ -2378,3 +2378,11 @@ index members (survivorship)".
   - Checked 9 stocks with filings: no existing feature and no verdict changed; only cw_ features added.
 - **Known limits:** price return only (dividends not included); today's member list (survivorship) for the basket;
   baskets are daily-rebalanced equal weight, not an index.
+- **Red team (25 Dec 2026): no BLOCK, two RISK items; one fixed, one logged.**
+  1. RISK, logged: the demerger caveat is wider than TMPV. TMPV is a member of every other auto stock's basket, so an
+     unadjusted 13.1% drop on 2025-10-14 would take about 1.6 points (1/8) off that day's auto basket return, and so
+     off the auto stocks' 3-year basket return and rolling excess. Not verified either way; no corporate-action screen
+     in the basket.
+  2. RISK, fixed: the stock's own figures (cw_ret_, cw_vol_, cw_mdd_) were written by both passes, the sector pass
+     last. Now from the Nifty 50 pass only (dates the stock shares with the Nifty); the page column says "Stock (on
+     Nifty 50 dates)". No real figure changed (9 stocks re-run). Test.
