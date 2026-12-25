@@ -61,19 +61,19 @@ def later_unhandled(e: Event, all_evs: list[Event]) -> list[Event]:
 
 def notes_for(e: Event, all_evs: list[Event], ingested: float | None) -> tuple[float, list[str]]:
     """(scale for the reference price, warnings) for event e. A later split or bonus scales the reference by its
-    reference / previous close only when the stored row used for e was ingested on or after that split's ex-date
-    (India date), since only then can the source have applied it; otherwise it warns and does not scale. Two or more
+    reference / previous close only when the stored row used for e was ingested after that split's ex-date
+    (India date, strictly later: on the ex-date itself the source may not have rewritten history yet); otherwise it warns and does not scale. Two or more
     demergers or mergers for one stock always warn (a later one is not put on the stored basis)."""
     scale, warns = 1.0, []
     for later in all_evs:
         if later.ex_date > e.ex_date and later.action_type in BASIS_ACTIONS:
             day = None if ingested is None else datetime.fromtimestamp(ingested, IST).date()
-            if day is not None and day >= later.ex_date:
+            if day is not None and day > later.ex_date:
                 scale *= later.ref_price / later.prev_close
             else:
                 warns.append(f"a later {later.action_type} on {later.ex_date} is not applied to the reference price: "
-                             f"the stored rows were ingested {day or 'at an unknown date'}, before it, so the stored "
-                             "basis may not include it")
+                             f"the stored rows were ingested {day or 'at an unknown date'}, not after it, so the "
+                             "stored basis may not include it")
     price_events = [x for x in all_evs if x.action_type not in BASIS_ACTIONS]
     if len(price_events) > 1:
         others = ", ".join(f"{x.action_type} on {x.ex_date}" for x in price_events if x is not e)

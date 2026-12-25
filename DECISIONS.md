@@ -2467,8 +2467,9 @@ Owner's rule: stored data only. Code only.
   - Each Vedanta share gets 1 share in each of 4 new companies.
   - Previous close Rs 773.6 on 29 Apr (exchange not verified). Discovered at Rs 289.5 in the special pre-open.
   - Ratio is left empty (1 for each of 4 companies doesn't fit a:b).
-  - Stored 29 Apr close 404.90, so the extra factor is 289.5 / 404.90 = 0.7150. Kite had scaled by 404.90 / 773.6 =
-    0.523 where 289.5 / 773.6 = 0.374 is needed.
+  - Stored 29 Apr close 404.90, so the extra factor is 289.5 / 404.90 = 0.7150. If 773.6 is the NSE close (exchange not
+    verified), Kite had scaled by 404.90 / 773.6 = 0.523 where 289.5 / 773.6 = 0.374 is needed. The factor itself does
+    not use 773.6.
   - Stored VEDL closes 24 Apr to 8 May 2026: before 377.35, 388.60, 386.95, 404.90, **271.55**, 294.65, 303.90,
     316.40, 305.40, 296.45. After: 269.80, 277.85, 276.67, 289.50, 271.55, then unchanged.
   - 30 Apr day return: -32.9% -> **-6.2%** (271.55 / 289.5 - 1).
@@ -2509,10 +2510,21 @@ Owner's rule: stored data only. Code only.
   adjusted it, is not verified. They go in the registry only with checked facts.
 - **Guard (red team RISK 1 of 25 Dec, owner's rule):** the 25 Dec closes-based check is replaced. A later split or
   bonus scales the earlier event's reference price only when the stored row used (the close before the earlier
-  ex-date) was ingested on or after that split's ex-date (India date). Otherwise there is no scaling and a warning
+  ex-date) was ingested after that split's ex-date (India date, strictly later, as the owner worded it). Otherwise there is no scaling and a warning
   ("not applied to the reference price: the stored rows were ingested <date>, before it"). Unknown ingestion: warn,
   don't scale. The ingestion time is read from prices_daily (the newest ingestion per day) only when a later split or
   bonus exists, so TMPV and VEDL pay no extra cost.
 - **Two price events:** when one stock has two or more demergers or mergers in the registry, every one of its
   adjustments carries a warning on the page and in `corp-actions` output ("this stock has N demergers or mergers in
   the registry ...; a later one is not put on the stored basis, so this factor may be off"). Nothing silent.
+- **Red team (25 Dec 2026, part 2): no BLOCK, four RISK items; three fixed, one logged.**
+  1. Fixed: the guard used "on or after"; it now uses "after" (India date, strictly later), as the owner asked. On the
+     ex-date itself the source may not have rewritten history yet. Test.
+  2. Fixed: the guard's lake path (`_ingested_if_needed`) had no test; a test now loads a registry with a later split
+     and checks both sides of the date.
+  3. Fixed: the agent tree stated stored-close moves as market facts; reworded, with "not verified". DECISIONS'
+     0.523 is now conditional on 773.6 being the NSE close (exchange not verified).
+  4. Logged: warnings show on the stock page and in `data_cli corp-actions`, not in features, scans, back-tests or the
+     portfolio, which use load_bars and apply the factor without a note. The real registry has no later split and
+     no stock with two price events today, so nothing is affected now. If one is added, `corp-actions` prints a
+     WARNING when it is loaded.

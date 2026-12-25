@@ -62,7 +62,7 @@ def test_later_split_puts_the_reference_price_on_the_stored_basis():
     # after the split, so the source applied it to all history: the demerger-day closes are halves (230, 198)
     b = bars([230.0, 230.0, 198.0, 400.0, 200.0])
     dem, split = ev(b[2].d, "demerger", 660, 400), ev(b[4].d, "split", 800, 400)
-    ingested = {x.d: _epoch(b[4].d) for x in b}  # ingested on the split's ex-date
+    ingested = {x.d: _epoch(b[4].d + timedelta(days=1)) for x in b}  # ingested the day after the split
     (e, x, bar, notes), = extra_factors(b[:3], [dem], [dem, split], ingested)
     assert x == pytest.approx(200 / 230) and notes == []  # reference 400 x 0.5 on the stored basis
     got = adjust(b[:3], [dem], [dem, split], ingested)
@@ -152,7 +152,7 @@ def test_later_split_after_the_rows_were_ingested_is_not_used_and_warns():
     (e, x, bar, notes), = extra_factors(b, [dem], [dem, split], ingested)
     assert x == pytest.approx(400 / 500)  # not 200 / 500
     assert notes == [f"a later split on {split.ex_date} is not applied to the reference price: the stored rows were "
-                     f"ingested {b[2].d}, before it, so the stored basis may not include it"]
+                     f"ingested {b[2].d}, not after it, so the stored basis may not include it"]
     (_, x, _, notes), = extra_factors(b, [dem], [dem, split], None)  # ingestion unknown: same
     assert x == pytest.approx(0.8) and "ingested at an unknown date" in notes[0]
 
@@ -188,3 +188,27 @@ def test_real_registry_has_urls_and_vedl():
         (date(2026, 4, 30), "demerger", 773.6, 289.5, None)
     assert rows["INE155A01022"]["source_ref"].startswith("https://www.autocarpro.in/news/")
     assert "https://www.angelone.in/news/stocks/" in v["source_ref"]
+
+
+def test_guard_reads_ingestion_from_the_lake_and_is_strict(tmp_path):
+    # stored rows ingested 1 Nov 2025 (see _lake); a later 2:1 split in the registry
+    from smt.data.prices import applied
+    closes = [500.0] * 13 + [396.0, 400.0]
+    lake, days = _lake(tmp_path, closes)
+    path = tmp_path / "corporate_actions.json"
+    base = {"symbol": "TMPV", "instrument_id": "INETMPV", "ratio": "1:1", "sources": ["example: test"],
+            "added_on": "2026-12-25"}
+
+    def load(split_ex):
+        path.write_text(json.dumps({"name": "c", "version": "t", "actions": [
+            {**base, "ex_date": str(EX), "type": "demerger", "previous_close": 660.0, "reference_price": 400.0},
+            {**base, "ex_date": split_ex, "type": "split", "ratio": "2:1", "previous_close": 800.0,
+             "reference_price": 400.0}]}))
+        ingest(CorporateActionsRegistry(path), lake)
+        clear_actions(lake)
+        return applied(lake, "INETMPV", date(2025, 10, 20))
+
+    (e, x, bar, notes), = load("2025-10-31")  # rows ingested 1 Nov, after the split: scaled
+    assert x == pytest.approx(200 / 500) and notes == []
+    (e, x, bar, notes), = load("2025-11-01")  # ingested on the split's ex-date: not after it, so not scaled
+    assert x == pytest.approx(400 / 500) and "ingested 2025-11-01, not after it" in notes[0]
