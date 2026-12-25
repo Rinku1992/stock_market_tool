@@ -32,9 +32,10 @@ REPORTS_DIR = Path(__file__).resolve().parents[2] / "reports"
 NA = "not available"
 BANNED = re.compile(r"\bbuy\b|\bsell\b|\btarget|\bfair value\b|\brecommend", re.I)
 FOOTER = "Facts and views from code. Not investment advice. Weights version {}."
-GROUPS = ["Business mix", "Clean numbers", "Cash", "Where the cash went", "Financial health", "Returns", "Price", "What the price assumes", "Value range",
+GROUPS = ["Business mix", "Clean numbers", "Cash", "Where the cash went", "Financial health", "Returns", "Price",
+          "Market breadth", "Price zones", "What the price assumes", "Value range",
           "Governance and forensic", "Ownership", "Management say-do"]
-INTRO = {"Value range": WHATIF_HEAD}
+INTRO = {"Value range": WHATIF_HEAD, "Price zones": "Price levels, not a forecast."}
 COMMITTEE_NOTE = ("Committees by horizon (code only): the call is the scoring engine's; reasons, risks and what would "
                   "change the view are the mapped analysts' own views, Check lines and limit tests "
                   "(assumptions/committee_map.json, starting values).")
@@ -460,6 +461,35 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
     add("Price", "Dividend yield", "val_dividend_yield", "pct", "", "dividend yield")
     if not lender:
         add("Price", "FCF yield", "val_fcf_yield", "pct", cf_how or "", "cash flow")
+    # market breadth (market context, the same for every stock on the date) and price zones
+    br = text.get("breadth", "")
+    p200 = feat("br_pct_above_200d")
+    if p200 is not None:
+        when = _find(br, r"Market breadth on " + _DATE)
+        before = _find(br, r"above their 200-day average \(\d+% on " + _DATE)
+        extra = [f"{feat('br_pct_above_200d_20d_ago'):.0%} on {before}" if before else None,
+                 f"{feat('br_pct_above_50d'):.0%} above their 50-day average",
+                 f"advance-decline over 20 trading days {feat('br_ad_change_20d'):+.0f}",
+                 f"new 52-week highs minus lows {feat('br_new_highs_minus_lows'):+.0f}"]
+        if feat("br_sector_pct_above_200d") is not None:
+            extra.append(f"this stock's sector {feat('br_sector_pct_above_200d'):.0%}")
+        rows.append(Row("Market breadth", "Nifty 100 members above their 200-day average", f"{p200:.0%}",
+                        f"on {when}; " + "; ".join(x for x in extra if x) + " (today's member list)",
+                        ("br_pct_above_200d",), "pct"))
+    elif "breadth" in reports:
+        rows.append(Row("Market breadth", "Nifty 100 members above their 200-day average", missing("market breadth"),
+                        "", ("br_pct_above_200d",)))
+    if "price_zones" in reports:
+        pz = text["price_zones"]
+        for side, sign in (("support", "below"), ("resistance", "above")):
+            lvl, t, dist = feat(f"pz_{side}"), feat(f"pz_{side}_touches"), feat(f"pz_{side}_dist")
+            if lvl is None:
+                rows.append(Row("Price zones", f"Nearest {side}", NA, f"no {side} zone in the last 500 closes",
+                                (f"pz_{side}",)))
+                continue
+            rows.append(Row("Price zones", f"Nearest {side}", f"Rs {lvl:,.2f}",
+                            f"{t:.0f} touch{'es' if t != 1 else ''}; {dist:.1%} {sign} the close; swing closes, "
+                            f"last 500 trading days to {_find(pz, r'trading days to ' + _DATE)}", (f"pz_{side}",)))
     # 5. what the price assumes
     if lender:
         add_range("What the price assumes", "Lasting ROE the price assumes (growth = risk-free)", "val_implied_roe",

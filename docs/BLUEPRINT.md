@@ -64,7 +64,7 @@ sector cycle (B), input cost mapper (C), policy (L), geopolitical exposure (B),
 macro regime (C), peer read-through (B)
 
 **4. Market activity and ownership research**
-price structure (C), liquidity (C), ownership (C; part 1 built 12 Dec 2026, testing: shareholding pattern and
+price structure (C), market breadth (C; built 25 Dec 2026, testing, no edge), price zones (C; built 25 Dec 2026, testing, no edge), liquidity (C), ownership (C; part 1 built 12 Dec 2026, testing: shareholding pattern and
 promoter pledge, parser not verified on a real filing, waits for the owner's downloads), insider and deal (C),
 derivatives positioning (C), surveillance (C), crowding (B), promoter group (B),
 market beta (C)
@@ -109,7 +109,7 @@ sentinel (C; part 1 built 16 Dec 2026, testing: on demand, what changed for each
 | 1a. Data contract | Vendor-free schemas, validation gate, raw + Parquet storage, adapter interface (see DATA_CONTRACT.md) | A fake vendor loads end to end | Done |
 | 1b. Kite adapter | Login, daily prices, holdings | Runs on live data for 5 stocks | Prices run live for RELIANCE. Holdings not yet run live |
 | 1c. Data office | Fundamentals adapter, corporate action fix, reconciler, data grade | 5 test stocks load with a grade | Part 1 built 24 Nov 2026 (`smt.data_office`): freshness clerk and coverage grader (price grade, fundamentals grade, overall); replaces the placeholder grade. Fundamentals vendor, corporate action fix and reconciler still to come |
-| 2a. Price analysts | Price structure, liquidity, market beta (rules not backtested, confidence capped) | Reports for RELIANCE on live data | Built, awaiting live run |
+| 2a. Price analysts | Price structure, liquidity, market beta (rules not backtested, confidence capped) | Reports for RELIANCE on live data | Built, awaiting live run. Market breadth and price zones built 25 Dec 2026, testing (stored data only; calibration: neither passes, weights not written) |
 | 2c. Momentum factor | Risk-adjusted 12-1 momentum, ranked across loaded stocks, terciles | Backtest on holdings | Built, awaiting live run |
 | 2d. Desk lead | DeskReport schema, weighted combine from versioned weights, LLM summary checked by code | Market activity desk returns a DeskReport | Built |
 | 2e. Calibration (learning loop) | Re-score analysts on outcomes, by regime; write new weight versions | Weights change only when evidence does | Built (`python -m smt.calibrate`). Nifty 100 run: no market activity analyst passes, all weights 0. Regime reported only. Recorded as market_activity weights version 2026-11-13.2 |

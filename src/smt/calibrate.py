@@ -226,12 +226,22 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("unit", choices=sorted(DESKS))
     p.add_argument("--index", required=True, help="universe to test on, e.g. IDX:NIFTY100")
     p.add_argument("--write", action="store_true", help="save a new weights version (old one kept in history/)")
+    p.add_argument("--only", help="comma-separated analysts of the unit to test (default: all); not with --write")
     args = p.parse_args(argv)
+    analysts = {fn.__name__: fn for fn in DESKS[args.unit]}
+    if args.only:
+        if args.write:
+            p.error("--only cannot be used with --write: a weights version covers the whole unit")
+        want = [a.strip() for a in args.only.split(",") if a.strip()]
+        unknown = [a for a in want if a not in analysts]
+        if unknown:
+            p.error(f"not in {args.unit}: {', '.join(unknown)}")
+        analysts = {a: analysts[a] for a in want}
     lake = Lake(os.environ.get("SMT_LAKE_PATH", "data/lake"))
     ids = [i for i, _ in index_members(lake, args.index)]
     if len(ids) < MIN_UNIVERSE_BENCH:
         p.error(f"need at least {MIN_UNIVERSE_BENCH} stocks with the index list loaded; found {len(ids)}")
-    analysts = {fn.__name__: fn for fn in DESKS[args.unit]}
+
     scored: list[Obs] = []
 
     def run(fn):

@@ -160,3 +160,144 @@ def momentum(ctx: AnalystContext) -> AnalystReport:
     views = [_view(Horizon.SHORT, up, down, size), _view(Horizon.MID, up, down, size), _view(Horizon.LONG, False, False, None)]
     notes = [UNTESTED_NOTE, "rank is against the stocks loaded, not the whole market"]
     return _report(ctx, aid, finding, views, evidence, notes)
+
+
+# ---------------------------------------------------------------- market breadth and price zones (25 Dec 2026)
+
+BREADTH_INDEX = "IDX:NIFTY100"
+MIN_SECTOR = 5
+
+
+def _sector_of(lake, iid: str, sym: str | None, owner_map: dict[str, str]) -> str | None:
+    from smt.router import _industry
+
+    return owner_map.get((sym or "").upper()) or _industry(lake, iid)
+
+
+def market_breadth(lake, as_of) -> dict | None:
+    """Breadth of the stored Nifty 100 members on as_of (point in time), once per date. None when too few members.
+    Rules in DECISIONS.md (25 Dec 2026). Members are today's stored list (survivorship: see DECISIONS)."""
+    from bisect import bisect_right
+
+    from smt.assumptions import load_sector_map
+    from smt.data.members import index_members
+    from smt.factors import MAX_STALE_DAYS
+    from smt import levels as lv
+
+    if lake is None:
+        return None
+    memo = lake.__dict__.setdefault("_breadth_memo", {})
+    if as_of in memo:
+        return memo[as_of]
+    idx = load_bars(lake, BENCHMARK, as_of)
+    out = None
+    if len(idx) > lv.BREADTH_LOOKBACK:
+        before = idx[-1 - lv.BREADTH_LOOKBACK].d
+        days = [b.d for b in idx[-1 - lv.BREADTH_LOOKBACK:]]
+        owner_map = load_sector_map()
+        now, then, ad, highs, lows, n_hl, sectors = [], [], 0, 0, 0, 0, {}
+        members = index_members(lake, BREADTH_INDEX)
+        sector_of = {}
+        for iid, sym in members:
+            bars = load_bars(lake, iid, as_of)
+            if not bars or (as_of - bars[-1].d).days > MAX_STALE_DAYS:
+                continue
+            closes = [b.close for b in bars]
+            dates = [b.d for b in bars]
+            now.append(closes)
+            then.append(closes[:bisect_right(dates, before)])
+            by = dict(zip(dates, closes))
+            for a, b in zip(days, days[1:]):
+                if a in by and b in by:
+                    ad += (by[b] > by[a]) - (by[b] < by[a])
+            if len(closes) >= lv.HIGH_LOW_DAYS:
+                n_hl += 1
+                w = closes[-lv.HIGH_LOW_DAYS:]
+                highs += closes[-1] == max(w)
+                lows += closes[-1] == min(w)
+            sec = _sector_of(lake, iid, sym, owner_map)
+            sector_of[iid] = sec
+            if sec and len(closes) >= 200:
+                sectors.setdefault(sec, []).append(closes)
+        p200, n200 = lv.share_above(now, 200)
+        p50, n50 = lv.share_above(now, 50)
+        b200, _ = lv.share_above(then, 200)
+        if n200 >= MIN_UNIVERSE:
+            sec = {s: lv.share_above(c, 200) for s, c in sectors.items() if len(c) >= MIN_SECTOR}
+            out = {"date": idx[-1].d, "before": before, "n": len(now), "n200": n200, "n50": n50, "pct200": p200,
+                   "pct50": p50, "pct200_before": b200, "ad_20d": ad, "highs": highs, "lows": lows, "n_hl": n_hl,
+                   "sectors": sec, "sector_of": sector_of, "view": lv.breadth_view(p200, b200)}
+    memo[as_of] = out
+    return out
+
+
+def breadth(ctx: AnalystContext) -> AnalystReport:
+    """Market breadth (market context, the same for every stock on the date). Short and mid: positive when more than
+    60% of members are above their 200-day average and the share is higher than 20 trading days earlier; negative
+    below 40% and lower; else neutral. Long: neutral."""
+    aid = "breadth"
+    b = market_breadth(ctx.lake, ctx.as_of)
+    if b is None:
+        return _report(ctx, aid, f"Market breadth not computed: needs {MIN_UNIVERSE}+ stored {BREADTH_INDEX} members "
+                                 "with 200 days of prices and 21 days of Nifty 50 prices.",
+                       could_not_check=["market breadth: not enough stored member prices"])
+    up, down = b["view"] == "positive", b["view"] == "negative"
+    size = b["pct200"] - 0.5
+    views = [_view(Horizon.SHORT, up, down, size), _view(Horizon.MID, up, down, size), _view(Horizon.LONG, False, False, None)]
+    mine = b["sector_of"].get(ctx.instrument_id)
+    own = b["sectors"].get(mine) if mine else None
+    _save(ctx, aid, {"br_pct_above_200d": b["pct200"], "br_pct_above_50d": b["pct50"],
+                     "br_pct_above_200d_20d_ago": b["pct200_before"], "br_ad_change_20d": b["ad_20d"],
+                     "br_new_highs_minus_lows": b["highs"] - b["lows"], "br_sector_pct_above_200d": own[0] if own else None})
+    secs = "; ".join(f"{s} {p:.0%} (n={n})" for s, (p, n) in sorted(b["sectors"].items(), key=lambda x: -x[1][0]))
+    finding = (f"Market breadth on {b['date']} ({BREADTH_INDEX} members, today's stored list; {b['n200']} with 200 days): "
+               f"{b['pct200']:.0%} above their 200-day average ({b['pct200_before']:.0%} on {b['before']}), "
+               f"{b['pct50']:.0%} above their 50-day average. Advance-decline over the last 20 trading days "
+               f"{b['ad_20d']:+d}. New 52-week highs minus lows {b['highs'] - b['lows']:+d} ({b['highs']} highs, "
+               f"{b['lows']} lows, of {b['n_hl']}).")
+    if own:
+        finding += f" This stock's sector ({mine}, {own[1]} members): {own[0]:.0%} above the 200-day average."
+    if secs:
+        finding += f" Sectors with {MIN_SECTOR}+ members, % above the 200-day average: {secs}."
+    notes = [UNTESTED_NOTE, "members are today's stored list, so past breadth leaves out stocks that left the index"]
+    evidence = [Evidence(id=f"prices:{BENCHMARK}:{b['date']}", source_type="price", ref=f"prices_daily/{BENCHMARK}",
+                         as_of=b["date"])]
+    return _report(ctx, aid, finding, views, evidence, notes)
+
+
+def price_zones(ctx: AnalystContext) -> AnalystReport:
+    """Support and resistance from swing closes (price levels, not a forecast). Short: positive when the close is 0%
+    to 3% above a support with 3+ touches, negative when up to 3% below a resistance with 3+ touches. Mid, long:
+    neutral."""
+    from smt import levels as lv
+
+    aid = "price_zones"
+    bars = load_bars(ctx.lake, ctx.instrument_id, ctx.as_of)
+    if len(bars) < MIN_BARS:
+        return _report(ctx, aid, f"Only {len(bars)} daily prices available. Need {MIN_BARS}.",
+                       could_not_check=["price zones: not enough price history"])
+    closes = [b.close for b in bars][-lv.ZONE_LOOKBACK:]
+    zs = lv.zones([c for _, c, _ in lv.swings(closes)])
+    last = closes[-1]
+    sup, res = lv.nearest(zs, last)
+    v = lv.zone_view(last, zs)
+    views = [_view(Horizon.SHORT, v == "positive", v == "negative", 0.10 if v != "neutral" else None),
+             _view(Horizon.MID, False, False, None), _view(Horizon.LONG, False, False, None)]
+    _save(ctx, aid, {"pz_support": sup.price if sup else None, "pz_support_touches": sup.touches if sup else None,
+                     "pz_support_dist": last / sup.price - 1 if sup else None,
+                     "pz_resistance": res.price if res else None, "pz_resistance_touches": res.touches if res else None,
+                     "pz_resistance_dist": res.price / last - 1 if res else None})
+
+    def z(name, zn, dist):
+        if zn is None:
+            return f"no {name} zone in these closes"
+        span = f"Rs {zn.low:,.2f}" if zn.low == zn.high else f"Rs {zn.low:,.2f} to {zn.high:,.2f}"
+        return f"nearest {name} Rs {zn.price:,.2f} ({span}, {zn.touches} touch{'es' if zn.touches != 1 else ''}, {dist:.1%} away)"
+
+    finding = (f"Price zones (price levels, not a forecast) from swing closes of the last {len(closes)} trading days to "
+               f"{bars[-1].d}: close Rs {last:,.2f}; " + z("support", sup, last / sup.price - 1 if sup else 0) + "; "
+               + z("resistance", res, res.price / last - 1 if res else 0) + ".")
+    value = ind.median_traded_value([b.close for b in bars], [b.volume for b in bars], 60)
+    if value is not None:
+        finding += f" Liquidity: median daily traded value over 60 days Rs {value / CRORE:,.0f} crore."
+    return _report(ctx, aid, finding, views, _evidence(ctx.instrument_id, bars), [UNTESTED_NOTE])

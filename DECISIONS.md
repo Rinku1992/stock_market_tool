@@ -2291,3 +2291,30 @@ Owner's rule (25 Dec 2026): stored data only; no live market, no price refresh, 
     nothing and the median-stock benchmark removes the market move it is trying to time. It cannot pass this test by
     construction. Printed for information only, not a rule: the Nifty 50's own forward return after positive and
     negative breadth dates.
+- **Details settled while building, before the run:** both analysts need 200 closes (as price_structure); breadth
+  counts members whose last price is at most 10 days old (as momentum); the advance-decline change is the sum over
+  the last 20 Nifty 50 trading days of (members up - members down); "within 3%" is computed as close <= support x 1.03
+  and resistance <= close x 1.03 (so exactly 3% counts); a zone at the close is support. Breadth's evidence is the
+  Nifty 50 bar of the date (no Nifty 100 index price is stored, so the review could not check one).
+- **Calibration run (25 Dec 2026, stored data only, not written).** `python -m smt.calibrate market_activity --index
+  IDX:NIFTY100 --only breadth,price_zones` (new option `--only`: tests some analysts of a unit; refused with --write,
+  since a weights version covers the whole unit). Scored short 2022-09-30 to 2026-06-30, mid 2022-10-31 to 2025-10-31.
+
+  | analyst | horizon | positive | negative | edge | stable | shuffle | weight | Nifty above 200d | below 200d |
+  |---|---|---|---|---|---|---|---|---|---|
+  | breadth | short | 1,234 | 387 | +0.0 pts | no | 0% | 0 | n/a | n/a |
+  | breadth | mid | 1,234 | 288 | +0.0 pts | no | 0% | 0 | n/a | n/a |
+  | price_zones | short | 509 | 473 | +1.0 pts | no (-1.5, +1.0, +1.3) | 86% | 0 | +2.1 pts | -0.5 pts |
+
+  Long (both) and mid (price_zones) give no direction. **Neither passes.** Breadth: as written down before the run,
+  a market-wide view cannot show an edge against the median stock (edge 0.0, no shuffle beaten; mid also has only 288
+  negative cases). Price zones: edge +1.0 point, but negative in the first period and it beats only 86% of shuffles
+  (needs 95%). Regime (report only): +2.1 points with the Nifty above its 200-day average, -0.5 below. Weights are
+  not written; both analysts have no weight (a missing weight counts as 0), so no call changes.
+- **Information only (not a rule, not a calibration):** Nifty 50 median forward return after month-end breadth views:
+  short: positive +1.9% (13 months), neutral +0.9% (29), negative +8.6% (4); mid: positive +8.3% (13), neutral +2.4%
+  (25), negative +8.4% (3). Too few months, and survivorship tilts it; nothing is read from it.
+- **Engine check (9 stocks with filings, as of 13 Nov 2026, throwaway store):** no existing feature and no verdict
+  changed; only the new br_ and pz_ features were added.
+- **Not done (owner to decide):** the short-horizon committee (assumptions/committee_map.json) does not list breadth
+  or price_zones yet; adding them is a new committee map version.
