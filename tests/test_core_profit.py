@@ -86,7 +86,7 @@ def test_management_excluded_item_takes_ebit_and_lead_roic_down(build):
     assert ("range from removing the full pre-tax amount to removing it net of the 12-month effective tax rate 25.0%"
             in r["earnings_power"].finding)
     # 2,800 / 530 = 5.3x, 2,800 / 520 = 5.4x; yields 520 / 2,800 = 18.6%, 530 / 2,800 = 18.9%
-    assert ("P/E, core, excluding company-identified items and discontinued operations, 5.3x to 5.4x, earnings yield 18.6% to 18.9% (core profit Rs 520 "
+    assert ("P/E, core (company-identified items removed), 5.3x to 5.4x, earnings yield 18.6% to 18.9% (core profit Rs 520 "
             "crore to Rs 530 crore; direction: reported 5.0x -> core 5.3x to 5.4x: up (+0.3x to +0.4x) on P/E)") \
         in r["relative_valuation"].finding
     assert "Check: item 'customs'" not in r["earnings_power"].finding  # adjusted, so no 'EBIT is not adjusted' Check
@@ -164,7 +164,7 @@ def test_exceptional_items_missing_means_not_computed(build):
     ctx = build([row(JUN25, 40, "one_time", "other_income", after=30)], quarter={"jun25": jun})
     r = earnings_power(ctx)
     assert feat(ctx, "ep_core_profit") is None
-    assert ("Profit, core, excluding company-identified items and discontinued operations: not computed (exceptional items not filed for all 4 "
+    assert ("Profit, core (company-identified items removed): not computed (exceptional items not filed for all 4 "
             "quarters).") in r.finding
 
 

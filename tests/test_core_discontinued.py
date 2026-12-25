@@ -162,3 +162,12 @@ def test_missing_discontinued_line_with_one_offs_is_not_filed(build):  # noqa: F
     f = run_all(ctx)["earnings_power"].finding
     assert "profit from discontinued operations not filed for" in f and "not removed (not checked)" in f
     assert feat(ctx, "ep_core_profit") == pytest.approx(530 * CR)  # old meaning, as before
+
+
+def test_missing_discontinued_line_stores_no_ex_disc_feature(build):  # noqa: F811
+    ctx = build([LAND])  # no discontinued line: the _ex_disc features are missing, never the old value counted as 0
+    run_all(ctx)
+    for n in ("ep_core_profit_ex_disc", "val_pe_core_ex_disc_low", "val_pe_core_ex_disc_high", "val_roe_core_ex_disc",
+              "val_pe_core_ex_disc"):
+        assert feat(ctx, n) is None
+    assert feat(ctx, "val_pe_core_low") == pytest.approx(2800 / 530)  # the old feature is still there
