@@ -2241,3 +2241,88 @@ Newest at the bottom. One entry per choice, with the reason.
   2. RISK, fixed: the pair count in this section named RELIANCE wrongly (it has no core feature: owners' profit missing).
   3. RISK, logged: the "core profit ... not computed" gap line now comes from the printed (_ex_disc) core, not the old
      one. Both are computed or skipped together today (same inputs plus one filed line), so no text differs.
+
+
+## Market breadth and price zones: rules fixed BEFORE any run (25 Dec 2026)
+
+Owner's rule (25 Dec 2026): stored data only; no live market, no price refresh, no new downloads. Code only, no LLM.
+
+- **Stored data (printed 25 Dec, before any run).** Daily adjusted closes. Nifty 50: 2021-11-12 to 2026-11-13, 1,242
+  days. Nifty 100 index: no prices stored. Nifty 100 members (one stored list, valid from 2026-11-13): 94 of 100 have
+  history from Nov 2021 to 2026-11-13 (1,241 or 1,242 days); 6 joined later: JIOFIN (from 2023-08-21), HYUNDAI
+  (2024-10-22), ENRIN (2025-06-19), TATACAP (2025-10-13), TMCV (2025-11-12), VAML (2026-06-15). Bars hold the close
+  and volume only (no high or low), so swings use closes, as the rule says.
+- **Survivorship (known limit).** Only today's member list is stored, so breadth on a past date is measured on today's
+  members. Stocks that left the index (often after falling) are missing, which tilts past breadth up. Same limit as
+  momentum's ranking.
+- **Breadth (market level, daily; analyst `breadth`).** Universe on a date: the stored Nifty 100 members with prices
+  known on that date (point in time through load_bars).
+  - % above the 50-day and 200-day average: share of members with 50 (200) closes whose close is above their own
+    50-day (200-day) simple average. Needs at least 10 members with enough history, else not computed.
+  - Advance-decline line: running sum over trading days of (members up on the day - members down), from the first
+    stored day; reported as its change over the last 20 trading days (the level itself depends on the start date).
+  - New 52-week highs minus lows: members whose close is the highest (lowest) close of their last 250 days, among
+    members with 250 days.
+  - View (short and mid the same; long neutral): positive when % above 200-day > 60% and higher than 20 trading days
+    earlier; negative when < 40% and lower than 20 days earlier; else neutral. Exactly 60% or 40%, or unchanged over 20
+    days, is neutral. Strength = |% above 200-day - 50%| / 20%, capped at 1.
+  - Sector breadth: % above the 200-day per sector (stored index industry; owner sector map first) for sectors with
+    5+ members with 200 days. Facts only; the stock's own sector printed when it qualifies.
+  - The same breadth applies to every stock on that date (computed once per date).
+- **Price zones (per stock; analyst `price_zones`).** Last 500 trading days of closes (about 2 years).
+  - Swing high: a close that is the highest close of the 21-day window centred on it (10 days each side); swing low:
+    the lowest. The last 10 days cannot be swings (their window is not complete: no look-ahead). Equal closes in one
+    window: the first counts.
+  - Zones: all swing highs and lows pooled and sorted by price; a level joins the current zone when it is within 2%
+    above the zone's lowest level, else it starts a new zone. Zone price = average of its levels; touches = number of
+    swings in it.
+  - Support: the highest zone at or below the close; resistance: the lowest zone above the close. Distance in % of
+    the close.
+  - View (short only; mid and long neutral, since a price level is a short-horizon idea): positive when the close is
+    0% to 3% above a support with 3+ touches; negative when the close is above 0% and up to 3% below a resistance
+    with 3+ touches; both at once: neutral. Strength 0.5 when it fires (no size measure).
+  - Liquidity score: median daily traded value over 60 days (close x volume), fact only, printed (the liquidity
+    analyst already stores it as median_traded_value_60d; no second feature).
+  - Page: "Price zones" block labelled "price levels, not a forecast".
+- **Test (fixed now):** the existing backtest and calibration officer, unchanged: monthly views on IDX:NIFTY100,
+  scored against the median stock on the same date; 300+ positive and 300+ negative cases, edge above 0 in 3 periods,
+  beats 95% of 500 within-date shuffles (seed 0), regime reported. Weights are NOT written.
+  - **Known before the run:** breadth gives every stock the same view on a date, so the within-date shuffle changes
+    nothing and the median-stock benchmark removes the market move it is trying to time. It cannot pass this test by
+    construction. Printed for information only, not a rule: the Nifty 50's own forward return after positive and
+    negative breadth dates.
+- **Details settled while building (written down after the rules commit dffa122, in the code commit f162d58; the repo cannot prove they came before the run, though they were set before the first calibration run):** both analysts need 200 closes (as price_structure); breadth
+  counts members whose last price is at most 10 days old (as momentum); the advance-decline change is the sum over
+  the last 20 Nifty 50 trading days of (members up - members down); "within 3%" is computed as close <= support x 1.03
+  and resistance <= close x 1.03 (so exactly 3% counts); a zone at the close is support. Breadth's evidence is the
+  Nifty 50 bar of the date (no Nifty 100 index price is stored, so the review could not check one).
+- **Calibration run (25 Dec 2026, stored data only, not written).** `python -m smt.calibrate market_activity --index
+  IDX:NIFTY100 --only breadth,price_zones` (new option `--only`: tests some analysts of a unit; refused with --write,
+  since a weights version covers the whole unit). Scored short 2022-09-30 to 2026-06-30, mid 2022-10-31 to 2025-10-31.
+
+  | analyst | horizon | positive | negative | edge | stable | shuffle | weight | Nifty above 200d | below 200d |
+  |---|---|---|---|---|---|---|---|---|---|
+  | breadth | short | 1,234 | 387 | +0.0 pts | no | 0% | 0 | n/a | n/a |
+  | breadth | mid | 1,234 | 288 | +0.0 pts | no | 0% | 0 | n/a | n/a |
+  | price_zones | short | 509 | 473 | +1.0 pts | no (-1.5, +1.0, +1.3) | 86% | 0 | +2.1 pts | -0.5 pts |
+
+  Long (both) and mid (price_zones) give no direction. **Neither passes.** Breadth: as written down before the run,
+  a market-wide view cannot show an edge against the median stock (edge 0.0, no shuffle beaten; mid also has only 288
+  negative cases). Price zones: edge +1.0 point, but negative in the first period and it beats only 86% of shuffles
+  (needs 95%). Regime (report only): +2.1 points with the Nifty above its 200-day average, -0.5 below. Weights are
+  not written; both analysts have no weight (a missing weight counts as 0), so no call changes.
+- **Information only (not a rule, not a calibration; printed by `smt.calibrate` for market-wide analysts, function index_forward_by_view, tested):** Nifty 50 median forward return after month-end breadth views:
+  short: positive +1.9% (13 months), neutral +0.9% (29), negative +8.6% (4); mid: positive +8.3% (13), neutral +2.4%
+  (25), negative +8.4% (3). Too few months, and survivorship tilts it; nothing is read from it.
+- **Engine check (9 stocks with filings, as of 13 Nov 2026, throwaway store):** no existing feature and no verdict
+  changed; only the new br_ and pz_ features were added.
+- **Not done (owner to decide):** the short-horizon committee (assumptions/committee_map.json) does not list breadth
+  or price_zones yet; adding them is a new committee map version.
+- **Red team (25 Dec 2026): no BLOCK, four RISK items, all fixed.**
+  1. breadth crashed (formatting a missing value) on dates where 94 members had 200 days but the date 20 trading days
+     earlier had not (2022-09-03 to 2022-09-27). Now the earlier value needs 10+ members with 200 days too (a change
+     made after the run), else it prints "not available" and the view is neutral; the page says so. Calibration re-run:
+     the same table and the same information figures. Test.
+  2. The information figures came from a scratch script: now committed in smt.calibrate, with a test.
+  3. The details above were not in the rules commit: said so above.
+  4. `--only` ended with "Run again with --write": now says a test of some analysts is never saved.

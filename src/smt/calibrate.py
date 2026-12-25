@@ -202,6 +202,34 @@ def write_weights(unit: str, doc: dict, folder: Path = WEIGHTS_DIR) -> Path:
     return path
 
 
+MARKET_WIDE = ("breadth",)  # analysts that give every stock the same view on a date
+
+
+def index_forward_by_view(index_bars, views: dict[date, str]) -> dict[tuple[str, str], list[float]]:
+    """Information only, not a rule: the index's own forward return (FWD_DAYS trading days) after each date's
+    market-wide view. {(horizon, view): [returns]}; dates without enough future are left out."""
+    from smt.backtest import FWD_DAYS
+
+    pos = {b.d: i for i, b in enumerate(index_bars)}
+    out: dict[tuple[str, str], list[float]] = {}
+    for d, v in sorted(views.items()):
+        i = pos.get(d)
+        if i is None:
+            continue
+        for h, n in FWD_DAYS.items():
+            if i + n < len(index_bars):
+                out.setdefault((h.value, v), []).append(index_bars[i + n].close / index_bars[i].close - 1)
+    return out
+
+
+def print_index_forward(name: str, got: dict[tuple[str, str], list[float]]) -> None:
+    from statistics import median
+
+    print(f"\nInformation only (not a rule, not a calibration): Nifty 50 forward return after {name}'s month-end views")
+    for (h, v), xs in sorted(got.items()):
+        print(f"  {h:5} {v:8} months={len(xs):3}  median {median(xs):+.1%}  share up {sum(x > 0 for x in xs) / len(xs):.0%}")
+
+
 def print_table(results: dict[str, dict[Horizon, Cell]]) -> None:
     print(f"{'analyst':16} {'horizon':7} {'pos':>5} {'neg':>5} {'edge':>9} {'stable':>6} {'shuffle':>8} {'weight':>6}"
           f"   {'edge, Nifty above 200d':>23} {'below 200d':>18}")
@@ -226,12 +254,22 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("unit", choices=sorted(DESKS))
     p.add_argument("--index", required=True, help="universe to test on, e.g. IDX:NIFTY100")
     p.add_argument("--write", action="store_true", help="save a new weights version (old one kept in history/)")
+    p.add_argument("--only", help="comma-separated analysts of the unit to test (default: all); not with --write")
     args = p.parse_args(argv)
+    analysts = {fn.__name__: fn for fn in DESKS[args.unit]}
+    if args.only:
+        if args.write:
+            p.error("--only cannot be used with --write: a weights version covers the whole unit")
+        want = [a.strip() for a in args.only.split(",") if a.strip()]
+        unknown = [a for a in want if a not in analysts]
+        if unknown:
+            p.error(f"not in {args.unit}: {', '.join(unknown)}")
+        analysts = {a: analysts[a] for a in want}
     lake = Lake(os.environ.get("SMT_LAKE_PATH", "data/lake"))
     ids = [i for i, _ in index_members(lake, args.index)]
     if len(ids) < MIN_UNIVERSE_BENCH:
         p.error(f"need at least {MIN_UNIVERSE_BENCH} stocks with the index list loaded; found {len(ids)}")
-    analysts = {fn.__name__: fn for fn in DESKS[args.unit]}
+
     scored: list[Obs] = []
 
     def run(fn):
@@ -254,12 +292,20 @@ def main(argv: list[str] | None = None) -> None:
     print("  views, neutral included. For information only: not used in the weights yet.")
     for a, cells in results.items():
         print(f"- {a}: " + " ".join(f"{h.value}: {c.why}" for h, c in cells.items()))
+    for name in [a for a in analysts if a in MARKET_WIDE]:
+        from smt.analysts.market_activity import market_breadth
+        from smt.backtest import month_ends
+
+        idx = load_bars(lake, BENCHMARK, _FAR)
+        views = {d: b["view"] for d in month_ends([x.d for x in idx]) for b in [market_breadth(lake, d)] if b}
+        print_index_forward(name, index_forward_by_view(idx, views))
     if args.write:
         path = write_weights(args.unit, weights_doc(args.unit, results, date.today().isoformat(), source))
         version = json.loads(path.read_text())["version"]
         print(f"\nSaved weights version {version} to {path}. The old version is in {path.parent / 'history'}.")
     else:
-        print("\nNot saved. Run again with --write to save these weights.")
+        print("\nNot saved." + (" A test of some analysts (--only) is never saved: a weights version covers the "
+                                 "whole unit." if args.only else " Run again with --write to save these weights."))
 
 
 if __name__ == "__main__":
