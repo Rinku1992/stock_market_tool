@@ -258,13 +258,12 @@ def office(lake, iid: str | None, as_of: date) -> Grades:
 
 def adjusted_lines(lake, iid: str | None, as_of: date) -> list[str]:
     """One line per registry event applied to this stock's prices as of as_of."""
-    from smt.data.prices import applied, events, later_unhandled
+    from smt.data.prices import applied
 
     out = []
-    for e, x, bar in applied(lake, iid, as_of):
+    for e, x, bar, notes in applied(lake, iid, as_of):
         src = e.details.split(" Sources: ", 1)[1] if " Sources: " in e.details else "source not recorded"
-        warn = "".join(f"; warning: a later {w.action_type} on {w.ex_date} is not put on the stored basis, so this "
-                       "factor may be off" for w in later_unhandled(e, events(lake, iid)))
+        warn = "".join(f"; warning: {w}" for w in notes)
         out.append(f"{e.action_type}, ex-date {e.ex_date}: closes before it x {x:.4f} (reference price "
                    f"{e.ref_price:,.2f} / stored close {bar.close:,.2f} on {bar.d}); source: {src}{warn}")
     return out

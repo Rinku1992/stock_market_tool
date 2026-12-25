@@ -9,7 +9,7 @@ import pytest
 
 from smt.data.adapter import ingest
 from smt.data.lake import Lake
-from smt.data.prices import Bar, Event, _raw_bars, adjust, clear_actions, load_bars
+from smt.data.prices import Bar, Event, _raw_bars, adjust, clear_actions, extra_factors, load_bars
 from smt.sources.corporate_actions import CorporateActionsRegistry
 
 UTC = timezone.utc
@@ -53,13 +53,19 @@ def test_a_series_already_fully_adjusted_is_left_alone():
     assert adjust(b, [ev(b[1].d, "demerger", 660, 400)])[0].close == pytest.approx(400.0)  # factor 1
 
 
+def _epoch(d):
+    return datetime(d.year, d.month, d.day, 12, tzinfo=UTC).timestamp()
+
+
 def test_later_split_puts_the_reference_price_on_the_stored_basis():
-    # demerger on day 3 (real 660 -> reference 400); a 2:1 split on day 5 (800 -> 400) that the source applied to all
-    # stored history: the stored demerger-day closes are halves (230 before, 198 on the day)
+    # demerger on day 3 (real 660 -> reference 400); a 2:1 split on day 5 (800 -> 400); the stored rows were ingested
+    # after the split, so the source applied it to all history: the demerger-day closes are halves (230, 198)
     b = bars([230.0, 230.0, 198.0, 400.0, 200.0])
     dem, split = ev(b[2].d, "demerger", 660, 400), ev(b[4].d, "split", 800, 400)
-    got = adjust(b, [dem], [dem, split])  # as of a date between the two events: only the demerger applies
-    assert got[1].close == pytest.approx(200.0)  # reference 400 x 0.5 on the stored basis
+    ingested = {x.d: _epoch(b[4].d) for x in b}  # ingested on the split's ex-date
+    (e, x, bar, notes), = extra_factors(b[:3], [dem], [dem, split], ingested)
+    assert x == pytest.approx(200 / 230) and notes == []  # reference 400 x 0.5 on the stored basis
+    got = adjust(b[:3], [dem], [dem, split], ingested)
     assert got[2].close / got[1].close - 1 == pytest.approx(-0.01)
 
 
@@ -138,16 +144,24 @@ def test_real_registry_file_parses():
     assert (tmpv["ex_date"], tmpv["action_type"], tmpv["prev_close"], tmpv["ref_price"]) == (EX, "demerger", 660.75, 400.0)
 
 
-def test_later_split_not_yet_in_the_stored_rows_is_not_used():
-    # the same demerger, but the stored rows were written before a 2:1 split that is already in the registry:
-    # closes are not halved (500 before, 396 on the day; 800 before the split, 400 after it, as traded)
-    b = bars([500.0, 500.0, 396.0, 800.0, 400.0])
-    dem, split = ev(b[2].d, "demerger", 660, 400), ev(b[4].d, "split", 800, 400)
-    got = adjust(b[:3], [dem], [dem, split], full=b)  # as of the demerger day; the full stored rows show no split
-    assert got[0].close == pytest.approx(400.0)  # factor 400 / 500, not 200 / 500
-    halved = bars([250.0, 250.0, 198.0, 400.0, 200.0])  # stored after the split: the split is carried
-    got = adjust(halved[:3], [dem], [dem, split], full=halved)
-    assert got[0].close == pytest.approx(200.0) and got[2].close / got[1].close - 1 == pytest.approx(-0.01)
+def test_later_split_after_the_rows_were_ingested_is_not_used_and_warns():
+    # the stored rows were ingested before a 2:1 split that is already in the registry: no scaling, and a warning
+    b = bars([500.0, 500.0, 396.0])
+    dem, split = ev(b[2].d, "demerger", 660, 400), ev(b[2].d + timedelta(days=30), "split", 800, 400)
+    ingested = {x.d: _epoch(b[2].d) for x in b}
+    (e, x, bar, notes), = extra_factors(b, [dem], [dem, split], ingested)
+    assert x == pytest.approx(400 / 500)  # not 200 / 500
+    assert notes == [f"a later split on {split.ex_date} is not applied to the reference price: the stored rows were "
+                     f"ingested {b[2].d}, before it, so the stored basis may not include it"]
+    (_, x, _, notes), = extra_factors(b, [dem], [dem, split], None)  # ingestion unknown: same
+    assert x == pytest.approx(0.8) and "ingested at an unknown date" in notes[0]
+
+
+def test_two_price_events_always_warn():
+    b = bars([500.0, 500.0, 396.0, 400.0, 360.0])
+    first, second = ev(b[2].d, "demerger", 660, 400), ev(b[4].d, "merger", 400, 360)
+    fs = extra_factors(b, [first, second], [first, second])
+    assert len(fs) == 2 and all("this stock has 2 demergers or mergers in the registry" in n[0] for _, _, _, n in fs)
 
 
 def test_later_demerger_gives_a_warning_on_the_page(tmp_path):
@@ -163,4 +177,14 @@ def test_later_demerger_gives_a_warning_on_the_page(tmp_path):
     ingest(CorporateActionsRegistry(path), lake)
     clear_actions(lake)
     line, = adjusted_lines(lake, "INETMPV", date(2025, 10, 20))  # the merger is after as_of: one line
-    assert line.endswith("warning: a later merger on 2026-03-02 is not put on the stored basis, so this factor may be off")
+    assert line.endswith("warning: this stock has 2 demergers or mergers in the registry (merger on 2026-03-02 besides "
+                         "this one); a later one is not put on the stored basis, so this factor may be off")
+
+
+def test_real_registry_has_urls_and_vedl():
+    rows = {r["instrument_id"]: r for r in CorporateActionsRegistry().parse(CorporateActionsRegistry().fetch())}
+    v = rows["INE205A01025"]
+    assert (v["ex_date"], v["action_type"], v["prev_close"], v["ref_price"], v["ratio_num"]) == \
+        (date(2026, 4, 30), "demerger", 773.6, 289.5, None)
+    assert rows["INE155A01022"]["source_ref"].startswith("https://www.autocarpro.in/news/")
+    assert "https://www.angelone.in/news/stocks/" in v["source_ref"]

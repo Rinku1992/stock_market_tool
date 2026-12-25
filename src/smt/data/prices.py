@@ -2,7 +2,7 @@
 
 from bisect import bisect_right
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from smt.data.lake import Lake
 
@@ -13,6 +13,8 @@ class Bar:
     close: float
     volume: int
 
+
+IST = timezone(timedelta(hours=5, minutes=30))
 
 # Corporate actions on read (25 Dec 2026): the one place every price reader goes through. Stored rows never change.
 PRICE_ACTIONS = ("split", "bonus", "demerger", "merger")  # dividends are not adjusted (price return only)
@@ -52,76 +54,82 @@ def clear_actions(lake: Lake) -> None:
     lake.__dict__.pop("_ca_cache", None)
 
 
-def basis_applied(later: Event, full: list[Bar]) -> bool:
-    """True when the stored closes already carry a later split or bonus: the stored close before its ex-date is nearer
-    (in log terms) to the previous close x the event's factor than to the previous close as traded. No stored close
-    before it: False (not scaled)."""
-    import math
-
-    before = [b for b in full if b.d < later.ex_date]
-    if not before:
-        return False
-    f = later.ref_price / later.prev_close
-    x = before[-1].close
-    return abs(math.log(x / (later.prev_close * f))) < abs(math.log(x / later.prev_close))
-
-
 def later_unhandled(e: Event, all_evs: list[Event]) -> list[Event]:
     """Later demergers or mergers of the same stock: not put on the stored basis (the factor of e may be off)."""
     return [x for x in all_evs if x.ex_date > e.ex_date and x.action_type not in BASIS_ACTIONS]
 
 
+def notes_for(e: Event, all_evs: list[Event], ingested: float | None) -> tuple[float, list[str]]:
+    """(scale for the reference price, warnings) for event e. A later split or bonus scales the reference by its
+    reference / previous close only when the stored row used for e was ingested on or after that split's ex-date
+    (India date), since only then can the source have applied it; otherwise it warns and does not scale. Two or more
+    demergers or mergers for one stock always warn (a later one is not put on the stored basis)."""
+    scale, warns = 1.0, []
+    for later in all_evs:
+        if later.ex_date > e.ex_date and later.action_type in BASIS_ACTIONS:
+            day = None if ingested is None else datetime.fromtimestamp(ingested, IST).date()
+            if day is not None and day >= later.ex_date:
+                scale *= later.ref_price / later.prev_close
+            else:
+                warns.append(f"a later {later.action_type} on {later.ex_date} is not applied to the reference price: "
+                             f"the stored rows were ingested {day or 'at an unknown date'}, before it, so the stored "
+                             "basis may not include it")
+    price_events = [x for x in all_evs if x.action_type not in BASIS_ACTIONS]
+    if len(price_events) > 1:
+        others = ", ".join(f"{x.action_type} on {x.ex_date}" for x in price_events if x is not e)
+        warns.append(f"this stock has {len(price_events)} demergers or mergers in the registry ({others} besides this "
+                     "one); a later one is not put on the stored basis, so this factor may be off")
+    return scale, warns
+
+
 def extra_factors(bars: list[Bar], evs: list[Event], all_evs: list[Event],
-                  full: list[Bar] | None = None) -> list[tuple[Event, float, Bar]]:
-    """(event, extra factor, the stored bar before it) for each event in evs: the factor that makes the ex-date's
-    return equal close / reference price - 1. The reference price is put on the stored basis first: a later split or
-    bonus scales it by reference / previous close, only when the stored closes (full: all stored rows, any date) show
-    that split already applied (basis_applied). An event with no stored bar before it is skipped."""
-    full = full if full is not None else bars
+                  ingested: dict[date, float] | None = None) -> list[tuple[Event, float, Bar, list[str]]]:
+    """(event, extra factor, the stored bar before it, warnings) for each event in evs: the factor that makes the
+    ex-date's return equal close / reference price - 1 (reference put on the stored basis by notes_for). ingested:
+    epoch of the stored row's ingestion, by trade date (needed only when a later split or bonus exists). An event with
+    no stored bar before it is skipped."""
     out = []
     for e in evs:
         before = [b for b in bars if b.d < e.ex_date]
         if not before:
             continue
-        ref = e.ref_price
-        for later in all_evs:
-            if later.ex_date > e.ex_date and later.action_type in BASIS_ACTIONS and basis_applied(later, full):
-                ref *= later.ref_price / later.prev_close
-        out.append((e, ref / before[-1].close, before[-1]))
+        scale, warns = notes_for(e, all_evs, (ingested or {}).get(before[-1].d))
+        out.append((e, e.ref_price * scale / before[-1].close, before[-1], warns))
     return out
 
 
-def _full_if_needed(lake, instrument_id, evs: list[Event], all_evs: list[Event]) -> list[Bar] | None:
-    """All stored rows (any date), only when a later split or bonus must be checked against them."""
-    if any(x.ex_date > e.ex_date and x.action_type in BASIS_ACTIONS for e in evs for x in all_evs):
-        return _raw_bars(lake, instrument_id, date(2200, 1, 1))
-    return None
+def _ingested_if_needed(lake, instrument_id, evs: list[Event], all_evs: list[Event]) -> dict[date, float] | None:
+    """Ingestion time of the stored rows (newest ingestion per day), only when a later split or bonus exists."""
+    if lake is None or not any(x.ex_date > e.ex_date and x.action_type in BASIS_ACTIONS for e in evs for x in all_evs):
+        return None
+    return dict(lake.query(f"SELECT trade_date, epoch(ingested_at) FROM {lake.read_sql('prices_daily')} "
+                           "WHERE instrument_id = ?", [instrument_id]))
 
 
 def adjust(bars: list[Bar], evs: list[Event], all_evs: list[Event] | None = None,
-           full: list[Bar] | None = None) -> list[Bar]:
+           ingested: dict[date, float] | None = None) -> list[Bar]:
     """Closes before each event's ex-date times its extra factor. Volume is left as stored."""
-    fs = extra_factors(bars, evs, all_evs if all_evs is not None else evs, full)
+    fs = extra_factors(bars, evs, all_evs if all_evs is not None else evs, ingested)
     if not fs:
         return bars
     out = []
     for b in bars:
         f = 1.0
-        for e, x, _ in fs:
+        for e, x, _, _ in fs:
             if b.d < e.ex_date:
                 f *= x
         out.append(b if f == 1.0 else Bar(b.d, b.close * f, b.volume))
     return out
 
 
-def applied(lake: Lake | None, instrument_id: str | None, as_of: date) -> list[tuple[Event, float, Bar]]:
+def applied(lake: Lake | None, instrument_id: str | None, as_of: date) -> list[tuple[Event, float, Bar, list[str]]]:
     """The events applied to this instrument's prices as of as_of, with their extra factors (for the page)."""
     all_evs = events(lake, instrument_id)
     evs = _known(all_evs, as_of)
     if not evs:
         return []
     return extra_factors(_raw_bars(lake, instrument_id, as_of), evs, all_evs,
-                         _full_if_needed(lake, instrument_id, evs, all_evs))
+                         _ingested_if_needed(lake, instrument_id, evs, all_evs))
 
 
 def _known(all_evs: list[Event], as_of: date) -> list[Event]:
@@ -136,7 +144,7 @@ def load_bars(lake: Lake | None, instrument_id: str | None, as_of: date) -> list
     bars = _raw_bars(lake, instrument_id, as_of)
     all_evs = events(lake, instrument_id) if bars else []
     evs = _known(all_evs, as_of) if all_evs else []
-    return adjust(bars, evs, all_evs, _full_if_needed(lake, instrument_id, evs, all_evs)) if evs else bars
+    return adjust(bars, evs, all_evs, _ingested_if_needed(lake, instrument_id, evs, all_evs)) if evs else bars
 
 
 def _raw_bars(lake: Lake | None, instrument_id: str | None, as_of: date) -> list[Bar]:

@@ -274,7 +274,8 @@ def main(argv: list[str] | None = None) -> None:
         for iid, ex, kind, prev, ref in rows:
             got = applied(lake, iid, date(2200, 1, 1))
             how = next((f"stored close before it {bar.close:,.2f} on {bar.d}; extra factor {x:.4f} on closes before "
-                        f"{ex}" for e, x, bar in got if e.ex_date == ex), "no stored close before it: not applied")
+                        f"{ex}" + "".join(f"; WARNING: {w}" for w in notes) for e, x, bar, notes in got if e.ex_date == ex),
+                       "no stored close before it: not applied")
             print(f"{iid} {ex} {kind}: previous close {prev:,.2f}, reference price {ref:,.2f}; {how}")
         return
     if args.cmd == "price-jumps":

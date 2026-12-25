@@ -2452,3 +2452,67 @@ Owner's rule: stored data only; no live market, no refresh, no downloads. Code o
      before 25 Dec are not re-runnable byte for byte. No calibration result changed in weight (all 0).
   5. RISK, logged: volume is not adjusted, so traded value over days before an event uses adjusted closes (TMPV about
      12% lower for days before 14 Oct 2025; outside today's 60-day window).
+
+
+## Corporate actions part 2 (data office, 25 Dec 2026)
+
+Owner's rule: stored data only. Code only.
+
+- **TMPV URLs:** a new registry field `source_urls` (list) holds the two pages the chat gave (autocarpro.in, close
+  660.75; plindia.com, discovered 400). Closes red team RISK 3 of 25 Dec. `source_ref` now carries the URLs, and the
+  page line shows them.
+- **VEDL demerger entry (facts checked by the chat on 25 Dec against thestatesman.com and angelone.in, URLs in the
+  registry; not checked by code):**
+  - Ex-date 30 Apr 2026 (record date 1 May, a market holiday).
+  - Each Vedanta share gets 1 share in each of 4 new companies.
+  - Previous close Rs 773.6 on 29 Apr (exchange not verified). Discovered at Rs 289.5 in the special pre-open.
+  - Ratio is left empty (1 for each of 4 companies doesn't fit a:b).
+  - Stored 29 Apr close 404.90, so the extra factor is 289.5 / 404.90 = 0.7150. Kite had scaled by 404.90 / 773.6 =
+    0.523 where 289.5 / 773.6 = 0.374 is needed.
+  - Stored VEDL closes 24 Apr to 8 May 2026: before 377.35, 388.60, 386.95, 404.90, **271.55**, 294.65, 303.90,
+    316.40, 305.40, 296.45. After: 269.80, 277.85, 276.67, 289.50, 271.55, then unchanged.
+  - 30 Apr day return: -32.9% -> **-6.2%** (271.55 / 289.5 - 1).
+- **Re-run as of 2026-11-13 (all 100 Nifty 100 members, throwaway stores; TMPV entry loaded in both runs):**
+  - VEDL: 1-year return -7.0% -> +30.1%, 3-year +34.4% -> +50.3% a year, 3-year worst fall -45.3% -> -36.4%, 1-year
+    excess vs the metals basket -16.6% -> +20.5%. 12-1 momentum -7.3% -> +29.7% (percentile 0.53 -> 0.91), 1-year
+    volatility 55% -> 38%, beta 1.08 -> 0.98, 200-day average 307.2 -> 273.5. **Views changed:** momentum neutral ->
+    positive; price zones negative -> neutral (the nearest resistance zone above has 1 touch instead of 3, because
+    the pre-event closes moved).
+  - Metals basket (ADANIENT, HINDALCO, HINDZINC, JINDALSTEL, JSWSTEEL, TATASTEEL; VAML has too little history): their
+    own figures and views are unchanged. Only the basket figures move, e.g. HINDALCO's 1-year excess vs the basket
+    +9.5% -> +4.4%, TATASTEEL's -3.0% -> -8.2%.
+  - Other stocks: 37 move only in `mom_percentile` (the momentum rank, which is cross-sectional, because VEDL moves
+    up the ranking). **One view changed: SUNPHARMA momentum positive -> neutral** (percentile 0.670 -> 0.660; the
+    view's cut-off lies between them).
+  - Engine on the 9 stocks with filings: ASHOKLEY, TITAN and M&MFIN change only `mom_percentile`; no verdict changed.
+- **Print only (step 3), stored closes around dates from the chat's memory (dates not verified; no change made):**
+  | Stock | Date | Stored close | Day move | Nifty 50 move |
+  |---|---|---|---|---|
+  | RELIANCE | 2023-07-18 | 1,344.20 | +0.8% | +0.2% |
+  | RELIANCE | 2023-07-19 | 1,354.40 | +0.8% | +0.4% |
+  | RELIANCE | 2023-07-20 (date given) | 1,309.90 | -3.3% | +0.7% |
+  | RELIANCE | 2023-07-21 | 1,269.40 | -3.1% | -1.2% |
+  | RELIANCE | 2023-07-24 | 1,243.70 | -2.0% | -0.4% |
+  | ITC | 2025-01-02 | 403.30 | +1.1% | +1.9% |
+  | ITC | 2025-01-03 | 397.20 | -1.5% | -0.8% |
+  | ITC | 2025-01-06 (date given) | 422.05 | +6.3% | -1.6% |
+  | ITC | 2025-01-07 | 420.60 | -0.3% | +0.4% |
+  | ITC | 2025-01-08 | 428.60 | +1.9% | -0.1% |
+  | SIEMENS | 2025-04-03 | 3,998.35 | -0.6% | -0.4% |
+  | SIEMENS | 2025-04-04 | 3,754.25 | -6.1% | -1.5% |
+  | SIEMENS | 2025-04-07 (date given) | 2,812.45 | -25.1% | -3.2% |
+  | SIEMENS | 2025-04-08 | 2,763.45 | -1.7% | +1.7% |
+  | SIEMENS | 2025-04-09 | 2,715.85 | -1.7% | -0.6% |
+  The numbers only. RELIANCE moves no more than 3.3% on these days; ITC +6.3% on 6 Jan 2025 on a -1.6% index day;
+  SIEMENS -25.1% on 7 Apr 2025. The SIEMENS day is not in the jump list because the Nifty 50 fell 3.2% that day (the
+  check needs below 3%): a gap in the jump check, logged. Whether any of these is a corporate action, and how Kite
+  adjusted it, is not verified. They go in the registry only with checked facts.
+- **Guard (red team RISK 1 of 25 Dec, owner's rule):** the 25 Dec closes-based check is replaced. A later split or
+  bonus scales the earlier event's reference price only when the stored row used (the close before the earlier
+  ex-date) was ingested on or after that split's ex-date (India date). Otherwise there is no scaling and a warning
+  ("not applied to the reference price: the stored rows were ingested <date>, before it"). Unknown ingestion: warn,
+  don't scale. The ingestion time is read from prices_daily (the newest ingestion per day) only when a later split or
+  bonus exists, so TMPV and VEDL pay no extra cost.
+- **Two price events:** when one stock has two or more demergers or mergers in the registry, every one of its
+  adjustments carries a warning on the page and in `corp-actions` output ("this stock has N demergers or mergers in
+  the registry ...; a later one is not put on the stored basis, so this factor may be off"). Nothing silent.

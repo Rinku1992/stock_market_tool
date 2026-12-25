@@ -36,9 +36,10 @@ class CorporateActionsRegistry:
             out.append({"instrument_id": a["instrument_id"], "ex_date": ex, "action_type": a["type"],
                         "ratio_num": num, "ratio_den": den, "amount": None,
                         "details": f"{a.get('symbol', '')}: {a.get('details', '')} Sources: "
-                                   + "; ".join(a.get("sources", [])) + (f" ({a['source_note']})" if a.get("source_note") else ""),
+                                   + "; ".join(a.get("sources", []) + a.get("source_urls", []))
+                                   + (f" ({a['source_note']})" if a.get("source_note") else ""),
                         "prev_close": float(a["previous_close"]), "ref_price": float(a["reference_price"]),
                         "added_on": date.fromisoformat(a["added_on"]),
-                        "source_ref": "; ".join(a.get("sources", [])) or None,
+                        "source_ref": "; ".join(a.get("source_urls") or a.get("sources", [])) or None,
                         "published_at": datetime.combine(ex, time(9, 0), IST).astimezone(timezone.utc)})
         return out
