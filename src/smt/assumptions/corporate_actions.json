@@ -1,7 +1,7 @@
 {
   "name": "corporate_actions",
-  "version": "2026-12-25",
-  "note": "Owner's registry of corporate actions whose effect on stored prices must be checked. Each entry: the last close before the event as traded (previous_close) and the discovered or reference price on the ex-date on the same basis (reference_price), with the sources. Loaded into the corporate_actions dataset with `python -m smt.data_cli corp-actions` (append only). Readers adjust closes before ex_date on read so the ex-date's return equals close / reference price - 1; stored rows are never edited. Facts checked by the chat against public reports; not checked by code.",
+  "version": "2026-12-25.2",
+  "note": "Owner's registry of corporate actions whose effect on stored prices must be checked. Each entry: the last close before the event as traded (previous_close) and the discovered or reference price on the ex-date on the same basis (reference_price), with the sources and their URLs (source_urls). Loaded into the corporate_actions dataset with `python -m smt.data_cli corp-actions` (append only). Readers adjust closes before ex_date on read so the ex-date's return equals close / reference price - 1; stored rows are never edited. Facts checked by the chat against public reports; not checked by code.",
   "actions": [
     {
       "symbol": "TMPV",
@@ -14,9 +14,37 @@
       "reference_price": 400.0,
       "reference_kind": "price discovered in the special pre-open session on the record date",
       "details": "Tata Motors demerger of the commercial vehicle business, 1:1; record date 14 Oct 2025; the listed stock continues as the passenger vehicle company (TMPV).",
-      "sources": ["autocarpro.in: Tata Motors combined stock closed Rs 660.75 on 13 Oct 2025",
-                  "plindia.com: TMPV discovered at Rs 400 in the special pre-open on 14 Oct 2025, down 39.5%"],
-      "source_note": "checked by the chat against these public reports on 25 Dec 2026; exact page URLs not recorded",
+      "sources": [
+        "autocarpro.in: Tata Motors combined stock closed Rs 660.75 on 13 Oct 2025",
+        "plindia.com: TMPV discovered at Rs 400 in the special pre-open on 14 Oct 2025, down 39.5%"
+      ],
+      "source_note": "checked by the chat against these public reports on 25 Dec 2026 (URLs given by the chat on 25 Dec); not checked by code",
+      "added_on": "2026-12-25",
+      "source_urls": [
+        "https://www.autocarpro.in/news/tata-motors-stock-adjusts-to-demerger-shares-of-pv-unit-start-trading-at-rs-400-129224",
+        "https://www.plindia.com/blogs/tata-motors-demerger-share-price-adjusts-40-percent-ahead-of-tmlcv-listing/"
+      ]
+    },
+    {
+      "symbol": "VEDL",
+      "instrument_id": "INE205A01025",
+      "ex_date": "2026-04-30",
+      "type": "demerger",
+      "ratio": null,
+      "previous_close": 773.6,
+      "previous_close_date": "2026-04-29",
+      "reference_price": 289.5,
+      "reference_kind": "price discovered in the special pre-open session on the ex-date",
+      "details": "Vedanta demerger: 1 share of each of 4 new companies per Vedanta share; ex-date 30 Apr 2026 (record date 1 May 2026, a market holiday); the listed stock continues. Exchange of the previous close not verified.",
+      "sources": [
+        "thestatesman.com: Vedanta share price falls on demerger impact",
+        "angelone.in: Vedanta share price plunges over 62% following ex-demerger adjustment"
+      ],
+      "source_urls": [
+        "https://www.thestatesman.com/business/vedanta-share-price-falls-demerger-impact-today-1503587920.html",
+        "https://www.angelone.in/news/stocks/vedanta-share-price-plunges-over-62-following-ex-demerger-adjustment"
+      ],
+      "source_note": "checked by the chat against these public reports on 25 Dec 2026; not checked by code",
       "added_on": "2026-12-25"
     }
   ]
