@@ -295,11 +295,11 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
     # 2. cash
     add("Cash", "Reported profit", "val_profit_ttm", "cr", m12, "reported profit")
     own_ttm = feat("val_owners_profit_ttm")
-    add_core("Cash", "Owners' profit, core (company-identified items removed)", "ep_core_profit", "ep_core_profit_low",
-             "ep_core_profit_high", "cr", core_basis + (f", from owners' profit {_cr(own_ttm)}" if own_ttm is not None
+    add_core("Cash", "Owners' profit, core, excluding company-identified items and discontinued operations",
+             "ep_core_profit_ex_disc", "ep_core_profit_ex_disc_low", "ep_core_profit_ex_disc_high", "cr", core_basis + (f", from owners' profit {_cr(own_ttm)}" if own_ttm is not None
                                                         else ""))
-    add_direction("Cash", "Direction: owners' profit, reported -> core", "val_owners_profit_ttm", "ep_core_profit",
-                  "ep_core_profit_low", "ep_core_profit_high", "cr")
+    add_direction("Cash", "Direction: owners' profit, reported -> core", "val_owners_profit_ttm", "ep_core_profit_ex_disc",
+                  "ep_core_profit_ex_disc_low", "ep_core_profit_ex_disc_high", "cr")
     if feat("val_core_profit_ex_disc_ttm") is not None:
         add("Cash", "Core profit (before exceptional items; core excludes profit from discontinued operations)",
             "val_core_profit_ex_disc_ttm", "cr", m12, "core profit")
@@ -381,8 +381,8 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
     # 3. returns
     if lender:
         add("Returns", "ROE", "val_roe", "pct", m12, "ROE")
-        add_core("Returns", "ROE, core (company-identified items removed)", "val_roe_core", "val_roe_core_low",
-                 "val_roe_core_high", "pct", core_basis)
+        add_core("Returns", "ROE, core, excluding company-identified items and discontinued operations",
+                 "val_roe_core_ex_disc", "val_roe_core_ex_disc_low", "val_roe_core_ex_disc_high", "pct", core_basis)
         add("Returns", "Return on assets", "val_roa", "pct", m12)
         add("Returns", "Credit cost", "val_credit_cost_ttm", "cr", m12, "credit cost")
         add_range("Returns", "Cost of equity", "val_cost_of_equity", "val_cost_of_equity_low", "val_cost_of_equity_high",
@@ -405,8 +405,8 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
         if realty:
             add("Returns", "EBIT excluding other income", "val_ebit_ex_oi_ttm", "cr", m12)
         add("Returns", "ROE", "val_roe", "pct", m12)
-        add_core("Returns", "ROE, core (company-identified items removed)", "val_roe_core", "val_roe_core_low",
-                 "val_roe_core_high", "pct", core_basis)
+        add_core("Returns", "ROE, core, excluding company-identified items and discontinued operations",
+                 "val_roe_core_ex_disc", "val_roe_core_ex_disc_low", "val_roe_core_ex_disc_high", "pct", core_basis)
         add_range("Returns", "Cost of equity", "val_cost_of_equity", "val_cost_of_equity_low", "val_cost_of_equity_high",
                   "pct", "", "cost of capital")
         add("Returns", "Cost of debt (before tax)", "val_cost_of_debt", "pct", m12, "cost of debt")
@@ -425,9 +425,11 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
         else:
             rows.append(Row("Price", "Enterprise value", missing("EV"), "", ("val_ev",)))
     add("Price", "P/E", "val_pe", "x", pe_basis or "", "owners' profit")
-    add_core("Price", "P/E, core (company-identified items removed)", None, "val_pe_core_low", "val_pe_core_high", "x",
+    add_core("Price", "P/E, core, excluding company-identified items and discontinued operations", None,
+             "val_pe_core_ex_disc_low", "val_pe_core_ex_disc_high", "x",
              core_basis)
-    add_direction("Price", "Direction: P/E, reported -> core", "val_pe", None, "val_pe_core_low", "val_pe_core_high", "x")
+    add_direction("Price", "Direction: P/E, reported -> core", "val_pe", None, "val_pe_core_ex_disc_low",
+                  "val_pe_core_ex_disc_high", "x")
     add("Price", "P/B", "val_pb", "x", f"owners' equity on {pb_date}" if pb_date else "", "owners' equity")
     if not lender:
         for name, view in (("val_ev_ebitda_incl_leases_gold", "including leases and gold on loan"),

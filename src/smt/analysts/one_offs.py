@@ -151,6 +151,7 @@ def discontinued(fin, end: date) -> Discontinued:
     return Discontinued(total, owners, missing)
 DOC_LABEL = {"results_notes": "results notes", "press_release": "press release"}
 CORE = "core (company-identified items removed)"
+CORE_EX_DISC = "core, excluding company-identified items and discontinued operations"
 
 
 def cls(r: dict) -> str:

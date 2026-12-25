@@ -133,13 +133,13 @@ def test_page_rows_sit_under_the_reported_ones(build):
                       desks={"equity_research": [earnings_power, relative_valuation, capital_returns, earnings_quality]})
     rows = [(r.group, r.label, r.value) for r in build_page(state, store, "abc").rows]
     labels = [lab for _, lab, _ in rows]
-    assert labels[labels.index("Reported profit") + 1] == "Owners' profit, core (company-identified items removed)"
+    assert labels[labels.index("Reported profit") + 1] == "Owners' profit, core, excluding company-identified items and discontinued operations"
     assert labels[labels.index("Reported profit") + 2] == "Direction: owners' profit, reported -> core"
-    assert labels[labels.index("P/E") + 1] == "P/E, core (company-identified items removed)"
+    assert labels[labels.index("P/E") + 1] == "P/E, core, excluding company-identified items and discontinued operations"
     assert labels[labels.index("P/E") + 2] == "Direction: P/E, reported -> core"
-    assert labels[labels.index("ROE") + 1] == "ROE, core (company-identified items removed)"
+    assert labels[labels.index("ROE") + 1] == "ROE, core, excluding company-identified items and discontinued operations"
     # 560 - 40 = 520 and 560 - 30 = 530: P/E 2,800 / 530 = 5.3x to 2,800 / 520 = 5.4x
-    assert ("Price", "P/E, core (company-identified items removed)", "5.3x to 5.4x") in rows
+    assert ("Price", "P/E, core, excluding company-identified items and discontinued operations", "5.3x to 5.4x") in rows
     assert ("Price", "Direction: P/E, reported -> core", "5.0x -> 5.3x to 5.4x: up") in rows
     assert ("Cash", "Direction: owners' profit, reported -> core", "Rs 560 crore -> Rs 520 crore to Rs 530 crore: down") \
         in rows
@@ -196,7 +196,7 @@ def test_a_row_published_after_as_of_is_not_used(build):
 def test_profit_missing_is_not_computed(build):
     ctx = build([oo(JUN25, 40, after=30)], skip=("dec24",))  # Dec 2024 quarter not loaded
     r = earnings_power(ctx)
-    assert "Core profit (company-identified items removed): not computed (owners' profit missing for the 12 months)." \
+    assert "Profit, core, excluding company-identified items and discontinued operations: not computed (owners' profit missing for the 12 months)." \
         in r.finding
     assert feat(ctx, "ep_profit_ex_one_offs") is None
 
