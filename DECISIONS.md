@@ -2241,3 +2241,53 @@ Newest at the bottom. One entry per choice, with the reason.
   2. RISK, fixed: the pair count in this section named RELIANCE wrongly (it has no core feature: owners' profit missing).
   3. RISK, logged: the "core profit ... not computed" gap line now comes from the printed (_ex_disc) core, not the old
      one. Both are computed or skipped together today (same inputs plus one filed line), so no text differs.
+
+
+## Market breadth and price zones: rules fixed BEFORE any run (25 Dec 2026)
+
+Owner's rule (25 Dec 2026): stored data only; no live market, no price refresh, no new downloads. Code only, no LLM.
+
+- **Stored data (printed 25 Dec, before any run).** Daily adjusted closes. Nifty 50: 2021-11-12 to 2026-11-13, 1,242
+  days. Nifty 100 index: no prices stored. Nifty 100 members (one stored list, valid from 2026-11-13): 94 of 100 have
+  history from Nov 2021 to 2026-11-13 (1,241 or 1,242 days); 6 joined later: JIOFIN (from 2023-08-21), HYUNDAI
+  (2024-10-22), ENRIN (2025-06-19), TATACAP (2025-10-13), TMCV (2025-11-12), VAML (2026-06-15). Bars hold the close
+  and volume only (no high or low), so swings use closes, as the rule says.
+- **Survivorship (known limit).** Only today's member list is stored, so breadth on a past date is measured on today's
+  members. Stocks that left the index (often after falling) are missing, which tilts past breadth up. Same limit as
+  momentum's ranking.
+- **Breadth (market level, daily; analyst `breadth`).** Universe on a date: the stored Nifty 100 members with prices
+  known on that date (point in time through load_bars).
+  - % above the 50-day and 200-day average: share of members with 50 (200) closes whose close is above their own
+    50-day (200-day) simple average. Needs at least 10 members with enough history, else not computed.
+  - Advance-decline line: running sum over trading days of (members up on the day - members down), from the first
+    stored day; reported as its change over the last 20 trading days (the level itself depends on the start date).
+  - New 52-week highs minus lows: members whose close is the highest (lowest) close of their last 250 days, among
+    members with 250 days.
+  - View (short and mid the same; long neutral): positive when % above 200-day > 60% and higher than 20 trading days
+    earlier; negative when < 40% and lower than 20 days earlier; else neutral. Exactly 60% or 40%, or unchanged over 20
+    days, is neutral. Strength = |% above 200-day - 50%| / 20%, capped at 1.
+  - Sector breadth: % above the 200-day per sector (stored index industry; owner sector map first) for sectors with
+    5+ members with 200 days. Facts only; the stock's own sector printed when it qualifies.
+  - The same breadth applies to every stock on that date (computed once per date).
+- **Price zones (per stock; analyst `price_zones`).** Last 500 trading days of closes (about 2 years).
+  - Swing high: a close that is the highest close of the 21-day window centred on it (10 days each side); swing low:
+    the lowest. The last 10 days cannot be swings (their window is not complete: no look-ahead). Equal closes in one
+    window: the first counts.
+  - Zones: all swing highs and lows pooled and sorted by price; a level joins the current zone when it is within 2%
+    above the zone's lowest level, else it starts a new zone. Zone price = average of its levels; touches = number of
+    swings in it.
+  - Support: the highest zone at or below the close; resistance: the lowest zone above the close. Distance in % of
+    the close.
+  - View (short only; mid and long neutral, since a price level is a short-horizon idea): positive when the close is
+    0% to 3% above a support with 3+ touches; negative when the close is above 0% and up to 3% below a resistance
+    with 3+ touches; both at once: neutral. Strength 0.5 when it fires (no size measure).
+  - Liquidity score: median daily traded value over 60 days (close x volume), fact only, printed (the liquidity
+    analyst already stores it as median_traded_value_60d; no second feature).
+  - Page: "Price zones" block labelled "price levels, not a forecast".
+- **Test (fixed now):** the existing backtest and calibration officer, unchanged: monthly views on IDX:NIFTY100,
+  scored against the median stock on the same date; 300+ positive and 300+ negative cases, edge above 0 in 3 periods,
+  beats 95% of 500 within-date shuffles (seed 0), regime reported. Weights are NOT written.
+  - **Known before the run:** breadth gives every stock the same view on a date, so the within-date shuffle changes
+    nothing and the median-stock benchmark removes the market move it is trying to time. It cannot pass this test by
+    construction. Printed for information only, not a rule: the Nifty 50's own forward return after positive and
+    negative breadth dates.
