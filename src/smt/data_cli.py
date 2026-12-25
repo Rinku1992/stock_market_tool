@@ -191,6 +191,48 @@ def print_eps_check(lake: Lake, isins: list[str] | None) -> None:
                       f"{'consolidated' if cons else 'standalone'} {c['kind']} {c['part']} ({c['eps_item']}): {c['note']}")
 
 
+JUMP_STOCK, JUMP_INDEX = 0.10, 0.03  # a stock move above 10% on a day the Nifty 50 moved less than 3%
+
+
+def price_jumps(lake: Lake, members: list[tuple[str, str | None]], stock_move: float = JUMP_STOCK,
+                index_move: float = JUMP_INDEX) -> list[tuple]:
+    """(symbol, isin, date, previous close, close, move, Nifty 50 move) for every stored day where a member moved more
+    than stock_move and the Nifty 50 less than index_move, on stored closes (no adjustment), leaving out days that are
+    a registry ex-date for that stock. A check list for a person, not a correction."""
+    from smt.analysts.market_activity import BENCHMARK
+    from smt.data.prices import _raw_bars, events
+
+    far = date(2200, 1, 1)
+    idx = {b.d: b.close for b in _raw_bars(lake, BENCHMARK, far)}
+    days = sorted(idx)
+    prev_day = dict(zip(days[1:], days))
+    out = []
+    for iid, sym in members:
+        known = {e.ex_date for e in events(lake, iid)}
+        bars = _raw_bars(lake, iid, far)
+        for a, b in zip(bars, bars[1:]):
+            move = b.close / a.close - 1
+            p = prev_day.get(b.d)
+            if abs(move) <= stock_move or b.d in known or p is None or p != a.d:
+                continue  # also skips days whose previous stored close is not the previous index day
+            im = idx[b.d] / idx[p] - 1
+            if abs(im) < index_move:
+                out.append((sym or iid, iid, b.d, a.close, b.close, move, im))
+    return sorted(out, key=lambda r: (r[2], r[0]))
+
+
+def render_price_jumps(rows: list[tuple], n_members: int, today: date) -> str:
+    lines = [f"# Price jumps to check, {today}", "",
+             f"Stored daily closes of the {n_members} stored Nifty 100 members (as stored, no adjustment): days a stock "
+             f"moved more than {JUMP_STOCK:.0%} while the Nifty 50 moved less than {JUMP_INDEX:.0%}, with no event in "
+             "the corporate action registry. A list to check against public sources (split, bonus, demerger, merger, "
+             "or real news); nothing is changed.", "",
+             f"Found: {len(rows)} day(s) in {len({r[1] for r in rows})} stock(s).", "",
+             "| Symbol | ISIN | Date | Previous close | Close | Move | Nifty 50 move |", "|---|---|---|---|---|---|---|"]
+    lines += [f"| {s} | {i} | {d} | {a:,.2f} | {c:,.2f} | {m:+.1%} | {x:+.1%} |" for s, i, d, a, c, m, x in rows]
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: list[str] | None = None) -> None:
     load_dotenv()
     p = argparse.ArgumentParser(prog="smt.data_cli")
@@ -217,8 +259,35 @@ def main(argv: list[str] | None = None) -> None:
     dl.add_argument("--n", type=int, default=21)
     dl.add_argument("--from", dest="start", type=date.fromisoformat, default=date(2025, 9, 30))
     dl.add_argument("--to", dest="end", type=date.fromisoformat, default=date(2026, 9, 30))
+    sub.add_parser("corp-actions", help="load the corporate action registry (assumptions/corporate_actions.json)")
+    sub.add_parser("price-jumps", help="stock moves above 10% on quiet index days with no registry event; "
+                                       "writes reports/price_jumps_<date>.md")
     args = p.parse_args(argv)
     lake = Lake(os.environ.get("SMT_LAKE_PATH", "data/lake"))
+    if args.cmd == "corp-actions":
+        from smt.data.prices import applied, clear_actions
+        from smt.sources.corporate_actions import CorporateActionsRegistry
+        ingest(CorporateActionsRegistry(), lake)
+        clear_actions(lake)
+        rows = lake.query(f"SELECT instrument_id, ex_date, action_type, prev_close, ref_price FROM "
+                          f"{lake.read_sql('corporate_actions')} ORDER BY ex_date")
+        for iid, ex, kind, prev, ref in rows:
+            got = applied(lake, iid, date(2200, 1, 1))
+            how = next((f"stored close before it {bar.close:,.2f} on {bar.d}; extra factor {x:.4f} on closes before "
+                        f"{ex}" for e, x, bar in got if e.ex_date == ex), "no stored close before it: not applied")
+            print(f"{iid} {ex} {kind}: previous close {prev:,.2f}, reference price {ref:,.2f}; {how}")
+        return
+    if args.cmd == "price-jumps":
+        members = index_members(lake, "IDX:NIFTY100")
+        rows = price_jumps(lake, members)
+        today = date.today()
+        text = render_price_jumps(rows, len(members), today)
+        os.makedirs("reports", exist_ok=True)
+        path = f"reports/price_jumps_{today}.md"
+        with open(path, "w") as f:
+            f.write(text)
+        print(text + f"\nSaved {path} (reports/ is not in git).")
+        return
     if args.cmd == "rebuild" and args.dataset == "segment_values":
         rows = rebuild_segment_values(lake, set(args.symbols.upper().split(",")) if args.symbols else None)
         print(f"{'symbol':8} {'period':24} {'type':4} result")

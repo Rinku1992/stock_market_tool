@@ -1,0 +1,138 @@
+"""Corporate action resolver, part 1 (25 Dec 2026): registry -> corporate_actions, adjustment on read in load_bars.
+Round numbers on made-up data only."""
+
+import json
+from datetime import date, datetime, timedelta, timezone
+
+import pyarrow as pa
+import pytest
+
+from smt.data.adapter import ingest
+from smt.data.lake import Lake
+from smt.data.prices import Bar, Event, _raw_bars, adjust, clear_actions, load_bars
+from smt.sources.corporate_actions import CorporateActionsRegistry
+
+UTC = timezone.utc
+D0 = date(2025, 10, 1)
+EX = date(2025, 10, 14)
+
+
+def ev(ex, kind, prev, ref):
+    return Event(ex, kind, prev, ref, 0.0, "")
+
+
+def bars(closes, start=date(2025, 10, 10)):
+    return [Bar(start + timedelta(days=i), c, 100) for i, c in enumerate(closes)]
+
+
+# ---------------------------------------------------------------- the factor, pure
+
+def test_split_factor_on_an_unadjusted_series():
+    b = bars([1000.0, 1000.0, 202.0])  # 1:5 split on the third day, previous close 1000, reference 200
+    got = adjust(b, [ev(b[2].d, "split", 1000, 200)])
+    assert [x.close for x in got] == pytest.approx([200.0, 200.0, 202.0])  # ex-day return +1%, not -79.8%
+    assert [x.volume for x in got] == [100, 100, 100]  # volume left as stored
+
+
+def test_bonus_factor():
+    b = bars([500.0, 252.5])  # 1:1 bonus: reference 250
+    got = adjust(b, [ev(b[1].d, "bonus", 500, 250)])
+    assert got[0].close == pytest.approx(250.0) and got[1].close / got[0].close - 1 == pytest.approx(0.01)
+
+
+def test_demerger_factor_on_a_partly_adjusted_series():
+    # real previous close 660, reference 400; the stored series was only partly adjusted (500 before, 396 on the day)
+    b = bars([500.0, 500.0, 396.0])
+    got = adjust(b, [ev(b[2].d, "demerger", 660, 400)])
+    assert got[0].close == pytest.approx(400.0)  # 500 x 400 / 500
+    assert got[2].close / got[1].close - 1 == pytest.approx(-0.01)  # 396 / 400 - 1
+
+
+def test_a_series_already_fully_adjusted_is_left_alone():
+    b = bars([400.0, 396.0])
+    assert adjust(b, [ev(b[1].d, "demerger", 660, 400)])[0].close == pytest.approx(400.0)  # factor 1
+
+
+def test_later_split_puts_the_reference_price_on_the_stored_basis():
+    # demerger on day 3 (real 660 -> reference 400); a 2:1 split on day 5 (800 -> 400) that the source applied to all
+    # stored history: the stored demerger-day closes are halves (230 before, 198 on the day)
+    b = bars([230.0, 230.0, 198.0, 400.0, 200.0])
+    dem, split = ev(b[2].d, "demerger", 660, 400), ev(b[4].d, "split", 800, 400)
+    got = adjust(b, [dem], [dem, split])  # as of a date between the two events: only the demerger applies
+    assert got[1].close == pytest.approx(200.0)  # reference 400 x 0.5 on the stored basis
+    assert got[2].close / got[1].close - 1 == pytest.approx(-0.01)
+
+
+# ---------------------------------------------------------------- through the lake: registry, point in time, raw rows
+
+def _lake(tmp_path, closes):
+    lake = Lake(tmp_path / "lake")
+    days = [D0 + timedelta(days=i) for i in range(len(closes))]
+    rows = []
+    for iid, cs in (("INETMPV", closes), ("IDX:NIFTY50", [1000.0] * len(closes))):
+        for d, c in zip(days, cs):
+            rows.append({"instrument_id": iid, "exchange": "NSE", "trade_date": d, "price_basis": "adjusted", "open": c,
+                         "high": c, "low": c, "close": c, "volume": 100, "source": "t", "source_ref": None,
+                         "published_at": datetime(d.year, d.month, d.day, 12, tzinfo=UTC),
+                         "ingested_at": datetime(2025, 11, 1, tzinfo=UTC), "raw_sha256": "p", "schema_version": 2})
+    lake.write("prices_daily", pa.Table.from_pylist(rows), "p")
+    return lake, days
+
+
+def _registry(tmp_path, **over):
+    entry = {"symbol": "TMPV", "instrument_id": "INETMPV", "ex_date": str(EX), "type": "demerger", "ratio": "1:1",
+             "previous_close": 660.0, "reference_price": 400.0, "sources": ["example: test"], "added_on": "2026-12-25",
+             **over}
+    path = tmp_path / "corporate_actions.json"
+    path.write_text(json.dumps({"name": "corporate_actions", "version": "t", "actions": [entry]}))
+    return path
+
+
+def test_registry_loads_and_adjusts_on_read_point_in_time(tmp_path):
+    closes = [500.0] * 13 + [396.0, 400.0]  # 1 to 13 Oct at 500 (partly adjusted), 14 Oct 396, 15 Oct 400
+    lake, days = _lake(tmp_path, closes)
+    ingest(CorporateActionsRegistry(_registry(tmp_path)), lake)
+    clear_actions(lake)
+    row = lake.query(f"SELECT action_type, prev_close, ref_price, ratio_num, ratio_den, added_on, epoch(published_at) "
+                     f"FROM {lake.read_sql('corporate_actions')}")[0]
+    assert row[:6] == ("demerger", 660.0, 400.0, 1.0, 1.0, date(2026, 12, 25))
+    assert row[6] == datetime(2025, 10, 14, 3, 30, tzinfo=UTC).timestamp()  # 09:00 India time on the ex-date
+    after = load_bars(lake, "INETMPV", date(2025, 10, 15))
+    assert after[0].close == pytest.approx(400.0) and after[13].close == 396.0
+    assert after[13].close / after[12].close - 1 == pytest.approx(-0.01)
+    before = load_bars(lake, "INETMPV", date(2025, 10, 13))  # the event is after as_of: not applied
+    assert [b.close for b in before] == [500.0] * 13
+    raw = [r[0] for r in lake.query(f"SELECT close FROM {lake.read_sql('prices_daily')} WHERE instrument_id = "
+                                    "'INETMPV' ORDER BY trade_date")]
+    assert raw == closes  # stored rows unchanged
+    assert [b.close for b in _raw_bars(lake, "INETMPV", date(2025, 10, 15))] == closes
+
+
+def test_registry_entry_missing_a_price_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="missing reference_price"):
+        CorporateActionsRegistry(_registry(tmp_path, reference_price=None)).parse(_registry(tmp_path,
+                                                                                            reference_price=None).read_bytes())
+
+
+def test_page_line_and_jump_check(tmp_path):
+    from smt.data_cli import price_jumps, render_price_jumps
+    from smt.data_office import adjusted_lines
+
+    closes = [500.0] * 13 + [396.0, 400.0, 460.0]  # 16 Oct: +15% on a flat index day, no registry event
+    lake, days = _lake(tmp_path, closes)
+    assert [r[2] for r in price_jumps(lake, [("INETMPV", "TMPV")])] == [EX, days[15]]  # before the registry
+    ingest(CorporateActionsRegistry(_registry(tmp_path)), lake)
+    clear_actions(lake)
+    rows = price_jumps(lake, [("INETMPV", "TMPV")])
+    assert [(r[0], r[2], round(r[5], 4)) for r in rows] == [("TMPV", days[15], 0.15)]  # the ex-date is left out
+    assert "Found: 1 day(s) in 1 stock(s)." in render_price_jumps(rows, 1, date(2026, 12, 25))
+    line, = adjusted_lines(lake, "INETMPV", date(2025, 10, 20))
+    assert line == ("demerger, ex-date 2025-10-14: closes before it x 0.8000 (reference price 400.00 / stored close "
+                    "500.00 on 2025-10-13); source: example: test")
+    assert adjusted_lines(lake, "INETMPV", date(2025, 10, 13)) == []
+
+
+def test_real_registry_file_parses():
+    rows = CorporateActionsRegistry().parse(CorporateActionsRegistry().fetch())
+    tmpv = next(r for r in rows if r["instrument_id"] == "INE155A01022")
+    assert (tmpv["ex_date"], tmpv["action_type"], tmpv["prev_close"], tmpv["ref_price"]) == (EX, "demerger", 660.75, 400.0)

@@ -646,6 +646,9 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
               ("Latest price", f"Rs {px.group(1)} on {px.group(2)}" if px else missing("price")),
               ("Data grade", f"{v.data_grade.value} (prices {v.price_grade.value if v.price_grade else NA}, fundamentals "
                              f"{v.fundamentals_grade.value if v.fundamentals_grade else NA})"), ("Engine commit", version)]
+    adj = state["grades"].adjusted if state.get("grades") is not None else []
+    if adj:
+        header.append(("Prices adjusted for", "; ".join(adj)))
     verdict = []
     for h in v.horizons:
         head = (f"No call (confidence {h.confidence:.2f})." if h.call == Call.NO_CALL

@@ -1,0 +1,23 @@
+{
+  "name": "corporate_actions",
+  "version": "2026-12-25",
+  "note": "Owner's registry of corporate actions whose effect on stored prices must be checked. Each entry: the last close before the event as traded (previous_close) and the discovered or reference price on the ex-date on the same basis (reference_price), with the sources. Loaded into the corporate_actions dataset with `python -m smt.data_cli corp-actions` (append only). Readers adjust closes before ex_date on read so the ex-date's return equals close / reference price - 1; stored rows are never edited. Facts checked by the chat against public reports; not checked by code.",
+  "actions": [
+    {
+      "symbol": "TMPV",
+      "instrument_id": "INE155A01022",
+      "ex_date": "2025-10-14",
+      "type": "demerger",
+      "ratio": "1:1",
+      "previous_close": 660.75,
+      "previous_close_date": "2025-10-13",
+      "reference_price": 400.0,
+      "reference_kind": "price discovered in the special pre-open session on the record date",
+      "details": "Tata Motors demerger of the commercial vehicle business, 1:1; record date 14 Oct 2025; the listed stock continues as the passenger vehicle company (TMPV).",
+      "sources": ["autocarpro.in: Tata Motors combined stock closed Rs 660.75 on 13 Oct 2025",
+                  "plindia.com: TMPV discovered at Rs 400 in the special pre-open on 14 Oct 2025, down 39.5%"],
+      "source_note": "checked by the chat against these public reports on 25 Dec 2026; exact page URLs not recorded",
+      "added_on": "2026-12-25"
+    }
+  ]
+}

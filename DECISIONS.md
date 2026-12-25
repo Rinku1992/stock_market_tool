@@ -2386,3 +2386,55 @@ index members (survivorship)".
   2. RISK, fixed: the stock's own figures (cw_ret_, cw_vol_, cw_mdd_) were written by both passes, the sector pass
      last. Now from the Nifty 50 pass only (dates the stock shares with the Nifty); the page column says "Stock (on
      Nifty 50 dates)". No real figure changed (9 stocks re-run). Test.
+
+
+## Symbol and corporate action resolver, part 1 (data office, 25 Dec 2026)
+
+Owner's rule: stored data only; no live market, no refresh, no downloads. Code only.
+
+- **Stored prices today (printed 25 Dec):** all 135,276 rows source kite, price_basis "adjusted"; no factor stored;
+  `corporate_actions` had no rows (never written). TMPV closes 8 to 20 Oct 2025: 469.25, 468.95, 467.45, 454.95
+  (13 Oct), 395.45 (14 Oct), 390.85, 396.80, 396.60, 399.75. Facts checked by the chat (25 Dec) against public
+  reports: Tata Motors closed Rs 660.75 on 13 Oct 2025 (autocarpro.in) and TMPV was discovered at Rs 400 in the special
+  pre-open on 14 Oct 2025, the record date of the 1:1 CV demerger (plindia.com). So Kite scaled the pre-event closes by
+  454.95 / 660.75 = 0.689 where the event needs 400 / 660.75 = 0.605: only partly adjusted. Exact page URLs not
+  recorded; not checked by code.
+- **Registry (owner's, in git):** src/smt/assumptions/corporate_actions.json: symbol, instrument, ex_date, type,
+  ratio, previous close (as traded) and its date, reference price and what kind, details, sources, added date. Loaded
+  with `python -m smt.data_cli corp-actions` through adapter smt.sources.corporate_actions (raw file kept, append
+  only); an entry missing a price is refused. corporate_actions v2 adds nullable prev_close, ref_price, added_on (no
+  v1 rows existed, so no migration). published_at = the ex-date at 09:00 India time (when the reference price is set).
+- **Adjusted view on read (one place):** smt.data.prices.load_bars, which every price reader uses (momentum via
+  factors, price structure, liquidity, beta, breadth, price zones, compared to what, valuation's close, portfolio,
+  scoring, calls, sentinel, backtest, calibrate, scan through the analysts). For each split, bonus, demerger or merger
+  with ex-date on or before as_of: closes before the ex-date x (reference price / the stored close before the ex-date),
+  so the ex-date's return is close / reference price - 1. TMPV: x 400 / 454.95 = 0.8792. Several events multiply.
+  - The extra factor is worked out from the stored close, so if a later download comes fully adjusted the factor
+    falls to 1 by itself.
+  - Later splits and bonuses (which Kite applies to all stored history) put the reference price on the stored basis:
+    x (their reference / previous close), using every registry entry, not only those known on as_of, because they
+    describe how the stored rows were written, not what was known. A later demerger is not handled this way (none in
+    the registry).
+  - Volume is not changed (traded value before an event uses adjusted closes). Dividends are not adjusted (price
+    return only). Stored rows are never edited.
+  - Raw readers on purpose: review's latest close for market value (the latest close is never before an event that
+    counts), data office freshness (dates), `data_cli gaps`, `kite_cli` row counts, the review's evidence row check,
+    and the new jump check.
+- **Page:** "Prices adjusted for: <type, ex-date, factor and the closes used; source>" in the header of an affected
+  stock page (data office Grades.adjusted), only when the event counts as of the page's date.
+- **Jump check (no change to data):** `python -m smt.data_cli price-jumps` writes reports/price_jumps_<date>.md (not in
+  git): days a stored Nifty 100 member moved more than 10% while the Nifty 50 moved less than 3%, on stored closes,
+  leaving out registry ex-dates. Run 25 Dec: 226 days in 55 stocks. Largest: VEDL -32.9% on 2026-04-30, ADANIENT -28.2%
+  and -26.7% on 2023-02-01/02, ADANIENT -22.6% on 2024-11-21, ADANIGREEN +21.8% on 2024-11-29, POLYCAB -21.0% on
+  2024-01-11, IDEA four days of 20% or more. Whether any is a corporate action is not verified: the chat checks them
+  against public sources; each confirmed event goes into the registry.
+- **Re-run as of 2026-11-13 (before the registry was loaded, then after; throwaway stores):**
+  - TMPV 14 Oct 2025 day return: -13.1% -> -1.1% (395.45 / 400 - 1 = -1.14%).
+  - TMPV: 1-year return -27.6% (unchanged: the window starts 13 Nov 2025), 3-year -13.8% -> -10.0% a year, 3-year worst
+    fall -67.3% -> -62.9%, 3-year excess vs the auto basket -44.9% -> -41.1%; momentum view negative (unchanged: the
+    12-1 window starts after the event).
+  - Auto basket members: only their sector-basket figures move (3-year basket return, its excess, beta and volatility,
+    rolling 1-year excess), e.g. MARUTI's 3-year excess vs the basket -20.4% -> -21.1%, BAJAJ-AUTO +2.0% -> +1.4%. Their
+    own returns and every view are unchanged.
+  - All 100 Nifty 100 members' market activity analysts compared: only the 9 auto members changed. Engine on the 9
+    stocks with filings: only TMPV's cw_ features changed; no verdict changed.
