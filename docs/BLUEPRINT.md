@@ -64,7 +64,7 @@ sector cycle (B), input cost mapper (C), policy (L), geopolitical exposure (B),
 macro regime (C), peer read-through (B)
 
 **4. Market activity and ownership research**
-price structure (C), market breadth (C; built 25 Dec 2026, testing, no edge), price zones (C; built 25 Dec 2026, testing, no edge), liquidity (C), ownership (C; part 1 built 12 Dec 2026, testing: shareholding pattern and
+price structure (C), market breadth (C; built 25 Dec 2026, testing, no edge), price zones (C; built 25 Dec 2026, testing, no edge), compared to what (C; built 25 Dec 2026, testing, facts only: price record against the Nifty 50 and a sector basket), liquidity (C), ownership (C; part 1 built 12 Dec 2026, testing: shareholding pattern and
 promoter pledge, parser not verified on a real filing, waits for the owner's downloads), insider and deal (C),
 derivatives positioning (C), surveillance (C), crowding (B), promoter group (B),
 market beta (C)

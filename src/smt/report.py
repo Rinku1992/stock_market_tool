@@ -33,9 +33,11 @@ NA = "not available"
 BANNED = re.compile(r"\bbuy\b|\bsell\b|\btarget|\bfair value\b|\brecommend", re.I)
 FOOTER = "Facts and views from code. Not investment advice. Weights version {}."
 GROUPS = ["Business mix", "Clean numbers", "Cash", "Where the cash went", "Financial health", "Returns", "Price",
-          "Market breadth", "Price zones", "What the price assumes", "Value range",
+          "Market breadth", "Price zones", "Compared to what", "What the price assumes", "Value range",
           "Governance and forensic", "Ownership", "Management say-do"]
-INTRO = {"Value range": WHATIF_HEAD, "Price zones": "Price levels, not a forecast."}
+INTRO = {"Value range": WHATIF_HEAD, "Price zones": "Price levels, not a forecast.",
+         "Compared to what": "Past prices, not a forecast; dividends not included; today's index members (survivorship)."}
+CW_HEAD = ["Measure", "Stock", "Nifty 50", "Sector basket"]
 COMMITTEE_NOTE = ("Committees by horizon (code only): the call is the scoring engine's; reasons, risks and what would "
                   "change the view are the mapped analysts' own views, Check lines and limit tests "
                   "(assumptions/committee_map.json, starting values).")
@@ -186,6 +188,31 @@ def _find(text: str, pattern: str) -> str | None:
     m = re.search(pattern, text or "")
     return m.group(1) if m else None
 
+
+
+def cw_tables(feat) -> list[tuple[list[str], list[list[str]]]]:
+    """Compared to what: one table per window (1 and 3 years) from the stored cw_ features; a window with no
+    feature is left out (the note says why)."""
+    out = []
+    for w, title in (("1y", "1 year"), ("3y", "3 years, a year")):
+        if all(feat(f"cw_{k}_ret_{w}") is None for k in ("nifty", "sector")):
+            continue
+
+        def cell(name, fmt="spct"):
+            x = feat(name)
+            return FMT[fmt](x) if x is not None else NA
+
+        rows = [["Price return" + (" (annualised)" if w == "3y" else ""), cell(f"cw_ret_{w}"), cell(f"cw_nifty_ret_{w}"),
+                 cell(f"cw_sector_ret_{w}")],
+                ["Stock's excess return over it", "-", cell(f"cw_nifty_excess_{w}"), cell(f"cw_sector_excess_{w}")],
+                ["Volatility (a year)", cell(f"cw_vol_{w}", "pct"), cell(f"cw_nifty_vol_{w}", "pct"),
+                 cell(f"cw_sector_vol_{w}", "pct")],
+                ["Worst fall (max drawdown)", cell(f"cw_mdd_{w}"), cell(f"cw_nifty_mdd_{w}"), cell(f"cw_sector_mdd_{w}")],
+                ["Stock's beta to it", "-", cell(f"cw_nifty_beta_{w}", "r2"), cell(f"cw_sector_beta_{w}", "r2")],
+                ["Stock's best rolling 1-year excess over it", "-", cell(f"cw_nifty_roll_best_{w}"), cell(f"cw_sector_roll_best_{w}")],
+                ["Stock's worst rolling 1-year excess over it", "-", cell(f"cw_nifty_roll_worst_{w}"), cell(f"cw_sector_roll_worst_{w}")]]
+        out.append(([f"{title}", "Stock (on Nifty 50 dates)"] + CW_HEAD[2:], rows))
+    return out
 
 def build_page(state: dict, store, version: str, facts: list[dict] | None = None) -> Page:
     """state: the graph's output for one run; store: the FeatureStore that run wrote to."""
@@ -604,7 +631,16 @@ def build_page(state: dict, store, version: str, facts: list[dict] | None = None
     if sd and "Promise 1," in sd:
         notes[SD] = [LABEL_SD]
     tables = {"Value range": whatif_tables(rvt), "Business mix": segment_table(bm) + region_table(bm),
-              W: cash_table(ca), SD: say_do_table(sd)}
+              W: cash_table(ca), SD: say_do_table(sd), "Compared to what": cw_tables(feat)}
+    cw = text.get("compared_to_what", "")
+    cw_notes = [x for x in re.split(r"(?<=\.) (?=[A-Z0-9])", cw)
+                if x.startswith(("No sector basket", "1-year closes used")) or "not enough history" in x
+                or "no benchmark close" in x]
+    basket = _find(cw, r"Against the ((?:(?!Against the ).)+? basket \(\d+ Nifty 100 members)")
+    if basket:
+        cw_notes.insert(0, f"Sector basket: {basket}, equal weight, this stock left out).")
+    if cw_notes:
+        notes["Compared to what"] = cw_notes
 
     header = [("Symbol", state["symbol"]), ("Stock type", st), ("As of", str(as_of)),
               ("Latest price", f"Rs {px.group(1)} on {px.group(2)}" if px else missing("price")),
@@ -711,7 +747,7 @@ def to_markdown(p: Page) -> str:
         if rows:
             out += ["| Figure | Value | Basis |", "|---|---|---|"]
             out += [f"| {r.label} | {r.value} | {r.basis or '-'} |" for r in rows]
-        else:
+        elif not p.tables.get(g):
             out.append("None for this stock type.")
         for head, trs in p.tables.get(g, []):
             out += ["", "| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
@@ -794,7 +830,7 @@ def to_html(p: Page) -> str:
                 cls = " class='na'" if r.value.startswith(NA) else ""
                 out.append(f"<tr><td>{e(r.label)}</td><td{cls}>{e(r.value)}</td><td>{e(r.basis or '-')}</td></tr>")
             out.append("</table>")
-        else:
+        elif not p.tables.get(g):
             out.append("<p class='muted'>None for this stock type.</p>")
         for head, trs in p.tables.get(g, []):
             out.append("<table><tr>" + "".join(f"<th>{e(h)}</th>" for h in head) + "</tr>" + "".join(
@@ -877,7 +913,8 @@ class PortfolioPage:
     by_horizon: list[list[str]] = field(default_factory=list)  # holding, horizon, call, top risk (committees)
 
 
-PF_COLS = ["Holding", "Weight", "Risk share", "Sector", "Gain", "Data grade", "Short", "Mid", "Long"]
+PF_COLS = ["Holding", "Weight", "Risk share", "Sector", "Gain", "1-year excess vs Nifty 50", "Data grade", "Short",
+           "Mid", "Long"]
 
 
 def build_portfolio_page(book, runs: list[tuple], version: str) -> PortfolioPage:
@@ -898,8 +935,10 @@ def build_portfolio_page(book, runs: list[tuple], version: str) -> PortfolioPage
                  f"{v.fundamentals_grade.value if v.fundamentals_grade else NA})")
         calls = ([x.call.value.replace("_", " ") for x in v.horizons] if v.horizons
                  else ["refused: data grade C"] * 3)
+        ex = feat(store, h.iid, as_of, "cw_nifty_excess_1y")  # compared_to_what: past prices, dividends not included
         rows.append([h.symbol, FMT["pct"](w) if w is not None else NA, FMT["pct"](rs) if rs is not None else NA,
-                     sec or NA, FMT["spct"](g) if g is not None else NA, grade] + calls)
+                     sec or NA, FMT["spct"](g) if g is not None else NA, FMT["spct"](ex) if ex is not None else NA,
+                     grade] + calls)
         if level is None and w is not None:
             level = (h, state, store)
         if v.horizons and not v.refused_reason:

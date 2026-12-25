@@ -2326,3 +2326,63 @@ Owner's rule (25 Dec 2026): stored data only; no live market, no price refresh, 
   2. The information figures came from a scratch script: now committed in smt.calibrate, with a test.
   3. The details above were not in the rules commit: said so above.
   4. `--only` ended with "Run again with --write": now says a test of some analysts is never saved.
+
+
+## Owner's decisions on breadth and price zones (chat, 25 Dec 2026)
+
+- Breadth and price zones stay facts only: not added to assumptions/committee_map.json.
+- Breadth against the Nifty's own return: not now (only 4 months with a negative breadth view).
+
+
+## Compared to what (verdict support, 25 Dec 2026)
+
+Owner's rule: stored data only; no live market, no refresh, no downloads. Code only, facts only: analyst
+`compared_to_what` in market_activity, views neutral, weight 0 (no entry in the weights file, so 0), no Check line,
+not in committee_map. Label on the page and in the text: "past prices, not a forecast; dividends not included; today's
+index members (survivorship)".
+
+- **As of the last stored close** on or before the date (point in time through load_bars).
+- **Windows:** 1 year and 3 years back from that close (same calendar day; 29 Feb -> 28 Feb). Start = the last
+  date on or before that day that both the stock and the benchmark have. Fewer than 3 years shared: "not enough
+  history (first shared close ...)", 1 year only; fewer than 1 year: neither.
+- **Measures (stock against each benchmark, on the dates both have):** price return (3 years annualised:
+  (1 + total)^(1/3) - 1), excess return = stock minus benchmark (annualised for 3 years), volatility = annualised
+  standard deviation of daily log returns (x sqrt 252), worst fall = largest fall from a running peak inside the
+  window, beta = covariance of daily returns / variance of the benchmark's, rolling 1-year excess = for each end date
+  in the window, the 1-year price return of the stock minus the benchmark's from the last shared date on or before the
+  same day a year earlier; best and worst shown, with the number of end dates (ends with no full year behind them
+  are left out, so the 3-year window uses up to 4 years of data).
+- **Benchmarks:** the Nifty 50 (stored closes). Sector basket: equal-weight basket of the stored Nifty 100 members in
+  the same sector (owner sector map first, then the stored index industry), the stock left out, members with a close
+  within 10 days of the date; rebalanced daily (each day's return is the average daily return of the members that
+  traded that day and the day before; level starts at 100). Needs 5+ members after the stock is left out, else "no
+  sector basket" with the count. A stock outside the Nifty 100 with no owner sector: "sector not known".
+- **Features (new names, cw_):** cw_ret_{1y,3y}, cw_vol_*, cw_mdd_*, and per benchmark (nifty, sector) cw_{b}_ret_*,
+  _excess_*, _vol_*, _mdd_*, _beta_*, _roll_best_*, _roll_worst_*. The 1-year beta differs from market_beta's beta_1y
+  (250 days to the latest bar) by its window; both kept, different names.
+- **Page:** "Compared to what" block after Price zones: a table per window (Stock, Nifty 50, Sector basket), notes for
+  the basket, the 1-year closes used and any short history. Portfolio page: a "1-year excess vs Nifty 50" column per
+  holding (cw_nifty_excess_1y). Groups that hold only tables no longer print "None for this stock type".
+- **Real run, as of 2026-11-13 (last stored close 2026-11-13), engine with a throwaway store:**
+  - TCS: 1 year -22.4% against Nifty 50 -2.8% (excess -19.6%) and IT basket of 5 -12.1% (excess -10.3%); 3 years
+    -10.2% a year, excess -19.2% (Nifty) and -13.5% (basket); worst fall 3 years -56.5% (peak Rs 4,553.75 on
+    2024-08-30). Hand check: Rs 2,410.00 (2026-11-13) / Rs 3,105.70 (2025-11-13) - 1 = -22.4%.
+  - TITAN: 1 year +26.5%, excess +29.3%; 3 years +14.1% a year, excess +5.2%. No sector basket: Consumer Durables
+    has 1 other member.
+  - M&MFIN: 1 year -5.1%, excess -2.3%; 3 years +5.2% a year, excess -3.7%. No sector basket: sector not known
+    (not a Nifty 100 member; owner sector map empty).
+  - TMPV: 1 year -27.6%, excess -24.8% (Nifty) and -40.3% (auto basket of 8); 3 years -13.8% a year, worst fall
+    -67.3%. **Not verified:** TMPV's stored close fell 13.1% on 2025-10-14 (Rs 454.95 to Rs 395.45), the likely date of
+    the commercial vehicle demerger; whether the stored "adjusted" closes fully adjust for it is not checked, so TMPV's
+    returns may be understated (the TMCV shares received are not included).
+  - Checked 9 stocks with filings: no existing feature and no verdict changed; only cw_ features added.
+- **Known limits:** price return only (dividends not included); today's member list (survivorship) for the basket;
+  baskets are daily-rebalanced equal weight, not an index.
+- **Red team (25 Dec 2026): no BLOCK, two RISK items; one fixed, one logged.**
+  1. RISK, logged: the demerger caveat is wider than TMPV. TMPV is a member of every other auto stock's basket, so an
+     unadjusted 13.1% drop on 2025-10-14 would take about 1.6 points (1/8) off that day's auto basket return, and so
+     off the auto stocks' 3-year basket return and rolling excess. Not verified either way; no corporate-action screen
+     in the basket.
+  2. RISK, fixed: the stock's own figures (cw_ret_, cw_vol_, cw_mdd_) were written by both passes, the sector pass
+     last. Now from the Nifty 50 pass only (dates the stock shares with the Nifty); the page column says "Stock (on
+     Nifty 50 dates)". No real figure changed (9 stocks re-run). Test.
