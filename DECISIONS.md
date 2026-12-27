@@ -2586,3 +2586,13 @@ whose URLs are in the registry; not checked by code.
 - **Gap, logged:** while a contract version is bumped and the dataset not yet migrated, `events()` finds no
   corporate_actions folder for the new version and adjusts nothing, silently. Rule: migrate in the same sitting as the
   bump, before any run.
+- **Red team (27 Dec 2026, part 3): no BLOCK, three RISK items; two fixed, one logged.**
+  1. Fixed: the version-bump gap is now a code check. `events()` stops the run (RuntimeError naming the migrate
+     command) when the current corporate_actions folder is empty but an older version has rows. Test.
+  2. Fixed: the event-day close method skipped all warnings. It now warns when the stored closes before and on the
+     ex-date were downloaded on different sides of a later event's ex-date (or their download dates are unknown),
+     and keeps the "two or more demergers or mergers" warning (owner's rule of 25 Dec). Tests. The real registry is
+     not affected (no later event for RELIANCE or ITC).
+  3. Logged: RELIANCE's stored series is about half the public price (T-1 1,354.40 vs 2,841.85, 0.4766): a later
+     basis change, possibly a bonus (not verified), with no registry entry. Its factor is right only because
+     event_day_close is set; without it the old method would give 2,580 / 1,354.40 = 1.905. Do not remove that field.

@@ -245,7 +245,8 @@ def test_event_close_factor_ignores_other_adjustments_in_the_stored_series():
     b, half = bars([600.0, 600.0, 510.0]), bars([300.0, 300.0, 255.0])
     e, bonus = evc(b[2].d, 1000, 500, 510), ev(b[2].d + timedelta(days=90), "bonus", 1000, 500)
     assert extra_factors(half, [e], [e, bonus])[0][1] == pytest.approx(extra_factors(b, [e], [e])[0][1])
-    assert extra_factors(half, [e], [e, bonus])[0][3] == []  # no basis warning: the ratio needs none
+    day = {x.d: _epoch(x.d + timedelta(days=200)) for x in half}  # both rows downloaded after the bonus
+    assert extra_factors(half, [e], [e, bonus], day)[0][3] == []  # same side of it: no warning
 
 
 def test_no_event_close_keeps_the_old_method_with_a_warning():
@@ -314,3 +315,30 @@ def test_migrate_corporate_actions_v2_to_v3(tmp_path):
     res = migrate.compare(src, dst, "corporate_actions", 2)
     assert (res["rows before"], res["rows after"], res["differences"]) == (1, 1, [])
     assert DATASETS["corporate_actions"].version == 3
+
+
+def test_event_close_warns_when_the_two_stored_closes_straddle_a_later_event():
+    b = bars([300.0, 300.0, 510.0])  # T-1 downloaded after a later bonus (halved), T before it (not halved)
+    e, bonus = evc(b[2].d, 1000, 500, 510), ev(b[2].d + timedelta(days=90), "bonus", 1000, 500)
+    ing = {b[1].d: _epoch(b[2].d + timedelta(days=200)), b[2].d: _epoch(b[2].d)}
+    (_, x, _, notes), = extra_factors(b, [e], [e, bonus], ing)
+    assert "on different sides of it, so they may be on different bases" in notes[0]
+    (_, _, _, notes), = extra_factors(b, [e], [e, bonus], None)
+    assert "download dates of the two stored closes unknown" in notes[0]
+
+
+def test_event_close_keeps_the_two_price_events_warning():
+    b = bars([600.0, 600.0, 510.0, 500.0, 450.0])
+    first, second = evc(b[2].d, 1000, 500, 510), ev(b[4].d, "merger", 500, 450)
+    ing = {x.d: _epoch(x.d) for x in b}
+    (_, _, _, notes), = extra_factors(b, [first], [first, second], ing)
+    assert any("this stock has 2 demergers or mergers" in n for n in notes)
+
+
+def test_unmigrated_corporate_actions_stop_the_run(tmp_path):
+    lake, _ = _lake(tmp_path, [500.0, 400.0])
+    ingest(CorporateActionsRegistry(_registry(tmp_path)), lake)
+    (lake.canonical / "corporate_actions" / "v3").rename(lake.canonical / "corporate_actions" / "v2")
+    clear_actions(lake)
+    with pytest.raises(RuntimeError, match="corporate_actions v3 is empty but v2 has rows"):
+        load_bars(lake, "INETMPV", date(2025, 10, 20))
