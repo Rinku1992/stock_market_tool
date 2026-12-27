@@ -101,9 +101,10 @@ PRICES_DAILY = Dataset(
 # Version 2 (25 Dec 2026; no v1 rows were ever written): prev_close (the last close before the event, as traded),
 # ref_price (the discovered or reference price on the ex-date, same basis), added_on (the day the entry was added to
 # the owner's registry). Loaded from src/smt/assumptions/corporate_actions.json (smt.sources.corporate_actions).
+# Version 3 (27 Dec 2026): event_close (the real close on the ex-date, as traded; optional).
 CORPORATE_ACTIONS = Dataset(
     name="corporate_actions",
-    version=2,
+    version=3,
     fields=(
         _f("instrument_id", pa.string()),
         _f("ex_date", pa.date32()),
@@ -115,11 +116,12 @@ CORPORATE_ACTIONS = Dataset(
         _f("prev_close", pa.float64(), required=False),
         _f("ref_price", pa.float64(), required=False),
         _f("added_on", pa.date32(), required=False),
+        _f("event_close", pa.float64(), required=False),
     ),
     key=("instrument_id", "ex_date", "action_type"),
     partition_by="ex_date",
     enums=(("action_type", ACTION_TYPES),),
-    added_nullable=("prev_close", "ref_price", "added_on"),
+    added_nullable=("prev_close", "ref_price", "added_on", "event_close"),
 )
 
 # Tall format on purpose: one row per line item. New line items never change the schema.

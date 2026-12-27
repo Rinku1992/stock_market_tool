@@ -109,7 +109,7 @@ def test_sector_basket_leaves_the_stock_out(tmp_path, monkeypatch):
     assert f("cw_ret_1y") == pytest.approx(1.0) and f("cw_sector_excess_1y") == pytest.approx(1.0)
     assert f("cw_nifty_excess_1y") == pytest.approx(1.0)
     assert "the Tech basket (5 Nifty 100 members, equal weight, this stock left out)" in r.finding
-    assert "past prices, not a forecast; dividends not included; today's index members (survivorship)" in r.finding
+    assert "past prices, not a forecast; dividend basis not verified (stored prices may or may not take dividends out); today's index members (survivorship)" in r.finding
     assert all(v.direction.value == "neutral" for v in r.views) and r.limit_tests == []
 
 

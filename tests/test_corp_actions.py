@@ -64,7 +64,7 @@ def test_later_split_puts_the_reference_price_on_the_stored_basis():
     dem, split = ev(b[2].d, "demerger", 660, 400), ev(b[4].d, "split", 800, 400)
     ingested = {x.d: _epoch(b[4].d + timedelta(days=1)) for x in b}  # ingested the day after the split
     (e, x, bar, notes), = extra_factors(b[:3], [dem], [dem, split], ingested)
-    assert x == pytest.approx(200 / 230) and notes == []  # reference 400 x 0.5 on the stored basis
+    assert x == pytest.approx(200 / 230) and notes[1:] == []  # reference 400 x 0.5 on the stored basis
     got = adjust(b[:3], [dem], [dem, split], ingested)
     assert got[2].close / got[1].close - 1 == pytest.approx(-0.01)
 
@@ -130,11 +130,13 @@ def test_page_line_and_jump_check(tmp_path):
     ingest(CorporateActionsRegistry(_registry(tmp_path)), lake)
     clear_actions(lake)
     rows = price_jumps(lake, [("INETMPV", "TMPV")])
-    assert [(r[0], r[2], round(r[5], 4)) for r in rows] == [("TMPV", days[15], 0.15)]  # the ex-date is left out
-    assert "Found: 1 day(s) in 1 stock(s)." in render_price_jumps(rows, 1, date(2026, 12, 25))
+    assert [(r[0], r[2], round(r[5], 4), r[7]) for r in rows] == [("TMPV", days[15], 0.15, "A+B")]  # the ex-date is left out
+    assert "Found: 1 day(s) in 1 stock(s) (rule A 1, rule B 1, both 1)." in render_price_jumps(rows, 1, date(2026, 12, 25))
     line, = adjusted_lines(lake, "INETMPV", date(2025, 10, 20))
     assert line == ("demerger, ex-date 2025-10-14: closes before it x 0.8000 (reference price 400.00 / stored close "
-                    "500.00 on 2025-10-13); source: example: test")
+                    "500.00 on 2025-10-13); source: example: test; warning: no event-day close in the registry: factor "
+                    "= reference price / stored close before the ex-date, which assumes the stored series carries no "
+                    "other adjustment between the two days")
     assert adjusted_lines(lake, "INETMPV", date(2025, 10, 13)) == []
 
 
@@ -151,17 +153,17 @@ def test_later_split_after_the_rows_were_ingested_is_not_used_and_warns():
     ingested = {x.d: _epoch(b[2].d) for x in b}
     (e, x, bar, notes), = extra_factors(b, [dem], [dem, split], ingested)
     assert x == pytest.approx(400 / 500)  # not 200 / 500
-    assert notes == [f"a later split on {split.ex_date} is not applied to the reference price: the stored rows were "
+    assert notes[1:] == [f"a later split on {split.ex_date} is not applied to the reference price: the stored rows were "
                      f"ingested {b[2].d}, not after it, so the stored basis may not include it"]
     (_, x, _, notes), = extra_factors(b, [dem], [dem, split], None)  # ingestion unknown: same
-    assert x == pytest.approx(0.8) and "ingested at an unknown date" in notes[0]
+    assert x == pytest.approx(0.8) and "ingested at an unknown date" in notes[1]
 
 
 def test_two_price_events_always_warn():
     b = bars([500.0, 500.0, 396.0, 400.0, 360.0])
     first, second = ev(b[2].d, "demerger", 660, 400), ev(b[4].d, "merger", 400, 360)
     fs = extra_factors(b, [first, second], [first, second])
-    assert len(fs) == 2 and all("this stock has 2 demergers or mergers in the registry" in n[0] for _, _, _, n in fs)
+    assert len(fs) == 2 and all("this stock has 2 demergers or mergers in the registry" in n[1] for _, _, _, n in fs)
 
 
 def test_later_demerger_gives_a_warning_on_the_page(tmp_path):
@@ -209,6 +211,106 @@ def test_guard_reads_ingestion_from_the_lake_and_is_strict(tmp_path):
         return applied(lake, "INETMPV", date(2025, 10, 20))
 
     (e, x, bar, notes), = load("2025-10-31")  # rows ingested 1 Nov, after the split: scaled
-    assert x == pytest.approx(200 / 500) and notes == []
+    assert x == pytest.approx(200 / 500) and notes[1:] == []
     (e, x, bar, notes), = load("2025-11-01")  # ingested on the split's ex-date: not after it, so not scaled
-    assert x == pytest.approx(400 / 500) and "ingested 2025-11-01, not after it" in notes[0]
+    assert x == pytest.approx(400 / 500) and "ingested 2025-11-01, not after it" in notes[1]
+
+
+# ---------------------------------------------------------------- part 3 (27 Dec 2026): event-day close
+
+def evc(ex, prev, ref, close):
+    return Event(ex, "demerger", prev, ref, 0.0, "", close)
+
+
+def test_event_close_factor_below_one():
+    # real: previous 1000, discovered 500, event-day close 510 (+2%). Stored (partly adjusted): 600 then 510
+    b = bars([600.0, 600.0, 510.0])
+    (e, x, bar, notes), = extra_factors(b, [evc(b[2].d, 1000, 500, 510)], [])
+    assert x == pytest.approx(510 / (1.02 * 600)) and notes == []  # 0.8333
+    got = adjust(b, [evc(b[2].d, 1000, 500, 510)])
+    assert got[2].close / got[1].close - 1 == pytest.approx(0.02)
+
+
+def test_event_close_factor_above_one_when_the_source_over_adjusted():
+    # real: discovered 500, event-day close 490 (-2%). Stored over-adjusted: 400 then 490 (+22.5%)
+    b = bars([400.0, 400.0, 490.0])
+    (e, x, bar, notes), = extra_factors(b, [evc(b[2].d, 1000, 500, 490)], [])
+    assert x == pytest.approx(490 / (0.98 * 400)) and x > 1 and notes == []  # 1.25
+    got = adjust(b, [evc(b[2].d, 1000, 500, 490)])
+    assert got[2].close / got[1].close - 1 == pytest.approx(-0.02)
+
+
+def test_event_close_factor_ignores_other_adjustments_in_the_stored_series():
+    # the same stored day after a later 1:1 bonus halved everything: the factor does not change
+    b, half = bars([600.0, 600.0, 510.0]), bars([300.0, 300.0, 255.0])
+    e, bonus = evc(b[2].d, 1000, 500, 510), ev(b[2].d + timedelta(days=90), "bonus", 1000, 500)
+    assert extra_factors(half, [e], [e, bonus])[0][1] == pytest.approx(extra_factors(b, [e], [e])[0][1])
+    assert extra_factors(half, [e], [e, bonus])[0][3] == []  # no basis warning: the ratio needs none
+
+
+def test_no_event_close_keeps_the_old_method_with_a_warning():
+    b = bars([500.0, 396.0])
+    (e, x, bar, notes), = extra_factors(b, [ev(b[1].d, "demerger", 660, 400)], [])
+    assert x == pytest.approx(0.8)
+    assert notes == ["no event-day close in the registry: factor = reference price / stored close before the ex-date, "
+                     "which assumes the stored series carries no other adjustment between the two days"]
+
+
+def test_event_close_but_no_stored_ex_date_close_falls_back_with_a_warning():
+    b = [Bar(date(2025, 10, 10), 500.0, 1), Bar(date(2025, 10, 15), 400.0, 1)]  # the ex-date 14 Oct is not stored
+    (e, x, bar, notes), = extra_factors(b, [evc(date(2025, 10, 14), 660, 400, 396)], [])
+    assert x == pytest.approx(0.8) and notes[0].startswith("no stored close on the ex-date:")
+
+
+def test_event_day_close_must_be_positive(tmp_path):
+    path = _registry(tmp_path, event_day_close=0)
+    with pytest.raises(ValueError, match="event_day_close must be above 0"):
+        CorporateActionsRegistry(path).parse(path.read_bytes())
+
+
+def test_event_close_through_the_lake_and_page_line(tmp_path):
+    from smt.data_office import adjusted_lines
+    closes = [500.0] * 13 + [396.0, 400.0]  # stored 13 Oct 500, 14 Oct 396
+    lake, days = _lake(tmp_path, closes)
+    ingest(CorporateActionsRegistry(_registry(tmp_path, event_day_close=404.0)), lake)  # real day: 404 / 400 = +1%
+    clear_actions(lake)
+    got = load_bars(lake, "INETMPV", date(2025, 10, 15))
+    assert got[13].close / got[12].close - 1 == pytest.approx(0.01)
+    assert got[0].close == pytest.approx(500 * 396 / (1.01 * 500))
+    line, = adjusted_lines(lake, "INETMPV", date(2025, 10, 15))
+    assert line.startswith("demerger, ex-date 2025-10-14: closes before it x 0.7842 (ex-date return set to event-day "
+                           "close 404.00 / reference price 400.00 - 1 = +1.00%; stored close before it 500.00 on "
+                           "2025-10-13); source: example: test")
+    assert "warning" not in line
+
+
+def test_jump_rule_b_catches_a_big_day_on_a_big_index_day(tmp_path):
+    from smt.data_cli import price_jumps
+    lake = Lake(tmp_path / "lake")
+    days = [D0 + timedelta(days=i) for i in range(3)]
+    rows = []
+    for iid, cs in (("INEX", [100.0, 100.0, 75.0]), ("IDX:NIFTY50", [1000.0, 1000.0, 968.0])):  # -25% vs -3.2%
+        for d, c in zip(days, cs):
+            rows.append({"instrument_id": iid, "exchange": "NSE", "trade_date": d, "price_basis": "adjusted", "open": c,
+                         "high": c, "low": c, "close": c, "volume": 1, "source": "t", "source_ref": None,
+                         "published_at": datetime(d.year, d.month, d.day, 12, tzinfo=UTC),
+                         "ingested_at": datetime(2025, 11, 1, tzinfo=UTC), "raw_sha256": "p", "schema_version": 2})
+    lake.write("prices_daily", pa.Table.from_pylist(rows), "p")
+    (row,) = price_jumps(lake, [("INEX", "X")])
+    assert row[2] == days[2] and row[7] == "B"  # rule A misses it (index moved 3.2%)
+
+
+def test_migrate_corporate_actions_v2_to_v3(tmp_path):
+    from smt.data import migrate
+    from smt.data.contract import DATASETS
+    src = Lake(tmp_path / "old")
+    ingest(CorporateActionsRegistry(_registry(tmp_path)), src)
+    v3 = src.canonical / "corporate_actions" / "v3"
+    v3.rename(src.canonical / "corporate_actions" / "v2")  # pretend it was written under version 2
+    dst = Lake(tmp_path / "new")
+    (dst.root / "raw").mkdir(parents=True, exist_ok=True)
+    stats = migrate.rebuild(src, dst, "corporate_actions", 2)
+    assert stats["rows written"] == 1
+    res = migrate.compare(src, dst, "corporate_actions", 2)
+    assert (res["rows before"], res["rows after"], res["differences"]) == (1, 1, [])
+    assert DATASETS["corporate_actions"].version == 3

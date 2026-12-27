@@ -36,7 +36,7 @@ GROUPS = ["Business mix", "Clean numbers", "Cash", "Where the cash went", "Finan
           "Market breadth", "Price zones", "Compared to what", "What the price assumes", "Value range",
           "Governance and forensic", "Ownership", "Management say-do"]
 INTRO = {"Value range": WHATIF_HEAD, "Price zones": "Price levels, not a forecast.",
-         "Compared to what": "Past prices, not a forecast; dividends not included; today's index members (survivorship)."}
+         "Compared to what": "Past prices, not a forecast; dividend basis not verified (the stored prices may or may not take dividends out); today's index members (survivorship)."}
 CW_HEAD = ["Measure", "Stock", "Nifty 50", "Sector basket"]
 COMMITTEE_NOTE = ("Committees by horizon (code only): the call is the scoring engine's; reasons, risks and what would "
                   "change the view are the mapped analysts' own views, Check lines and limit tests "
@@ -938,7 +938,7 @@ def build_portfolio_page(book, runs: list[tuple], version: str) -> PortfolioPage
                  f"{v.fundamentals_grade.value if v.fundamentals_grade else NA})")
         calls = ([x.call.value.replace("_", " ") for x in v.horizons] if v.horizons
                  else ["refused: data grade C"] * 3)
-        ex = feat(store, h.iid, as_of, "cw_nifty_excess_1y")  # compared_to_what: past prices, dividends not included
+        ex = feat(store, h.iid, as_of, "cw_nifty_excess_1y")  # compared_to_what: past prices, dividend basis not verified
         rows.append([h.symbol, FMT["pct"](w) if w is not None else NA, FMT["pct"](rs) if rs is not None else NA,
                      sec or NA, FMT["spct"](g) if g is not None else NA, FMT["spct"](ex) if ex is not None else NA,
                      grade] + calls)

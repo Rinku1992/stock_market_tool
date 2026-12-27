@@ -8,7 +8,7 @@ from smt.analysts.market_activity import BENCHMARK, BREADTH_INDEX, UNIT, _eviden
 from smt.data.prices import load_bars
 from smt.schema import AnalystReport
 
-LABEL = "past prices, not a forecast; dividends not included; today's index members (survivorship)"
+LABEL = "past prices, not a forecast; dividend basis not verified (stored prices may or may not take dividends out); today's index members (survivorship)"
 MIN_BASKET = 5  # members in the sector basket, the stock itself left out
 MAX_STALE_DAYS = 10
 WINDOWS = (1, 3)
