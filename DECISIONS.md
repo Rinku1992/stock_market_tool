@@ -2528,3 +2528,71 @@ Owner's rule: stored data only. Code only.
      portfolio, which use load_bars and apply the factor without a note. The real registry has no later split and
      no stock with two price events today, so nothing is affected now. If one is added, `corp-actions` prints a
      WARNING when it is loaded.
+
+
+## Corporate actions part 3 (data office, 27 Dec 2026)
+
+Owner's rule: stored data only. Code only. Facts (NSE figures) checked by the chat on 25 Dec against the public reports
+whose URLs are in the registry; not checked by code.
+
+- **Event-day close (new optional registry field `event_day_close`, contract corporate_actions v3 `event_close`):**
+  when set, the factor on closes before the ex-date T = stored(T) / ((event_day_close / reference price) x
+  stored(T-1)), so the stored T return equals event_day_close / reference price - 1. It uses only a ratio of two
+  stored closes, so other adjustments in the stored series (later splits, bonuses, demergers, any dividend basis)
+  cancel out; no basis scaling and no basis warning. A factor above 1 is valid (the source over-adjusted). When the
+  field is absent (or T has no stored close), the 25 Dec method stays (reference price / stored close before T) and
+  a warning is shown on the page and in `corp-actions`: "no event-day close in the registry: ... assumes the stored
+  series carries no other adjustment between the two days".
+- **Contract v3:** adds nullable `event_close`. Migrated with `python -m smt.data.migrate corporate_actions
+  --from-version 2` (migrate now supports this dataset): into a scratch copy first (2 raw files, 3 rows, rows
+  before 2, after 2, differences 0), then into data/lake (same result); v2 folder kept. Then the registry was loaded.
+- **Entries added:** RELIANCE (Jio Financial demerger, ex 20 Jul 2023: previous 2,841.85, discovered 2,580, close
+  2,624) and ITC (ITC Hotels, 1 for 10, ex 6 Jan 2025: previous 481.6, other reports 482 / 483.95, discovered 455.6,
+  close 442.65). SIEMENS (ex 7 Apr 2025, previous 4,928.15, discovered 2,450) not added: its NSE close on 7 Apr is
+  not verified. TMPV and VEDL keep the old method (no verified event-day close); VEDL's public 4 May 2026 close
+  294.65 is recorded as a check (stored 294.65).
+- **Factors:** RELIANCE 1,309.90 / ((2,624 / 2,580) x 1,354.40) = 0.9509; ITC 422.05 / ((442.65 / 455.6) x 397.20) =
+  1.0936 (above 1). TMPV 0.8792 and VEDL 0.7150 unchanged.
+- **Before and after, as of 2026-11-13 (all 100 Nifty 100 members, throwaway stores):**
+  - Event-day return: RELIANCE 20 Jul 2023 -3.29% -> +1.71%; ITC 6 Jan 2025 +6.26% -> -2.84%.
+  - ITC: 3-year return -7.5% -> -10.2% a year, 3-year worst fall -42.2% -> -45.9%, 3-year excess vs the FMCG
+    basket -9.1% -> -11.8%; 1-year return -26.5% unchanged; momentum view negative unchanged.
+  - RELIANCE: no change (the event is before the 3-year window, which starts Nov 2023); momentum negative.
+  - Other stocks: the FMCG basket members (BRITANNIA, GODREJCP, HINDUNILVR, NESTLEIND, TATACONSUM, VBL) move only in
+    their 3-year sector-basket figures; oil and gas members BPCL, GAIL and IOC only in one rolling 3-year basket
+    figure. No view changed. Engine on the 9 stocks with filings: no feature or verdict changed (against the snapshot
+    taken at the end of part 2).
+  - A first 9-stock "before" run was invalid: it started after the contract moved to v3 and before the migration,
+    so it read no corporate actions at all (TMPV unadjusted). This shows a gap, logged below.
+- **Dividend check (print only; public closes from the chat, stored closes from the lake):**
+  | Stock | Day | Date | Stored close | Public NSE close | Stored / public |
+  |---|---|---|---|---|---|
+  | VEDL | T-1 | 2026-04-29 | 404.90 | 773.60 | 0.5234 |
+  | VEDL | 4 May | 2026-05-04 | 294.65 | 294.65 | 1.0000 |
+  | TMPV | T-1 | 2025-10-13 | 454.95 | 660.75 | 0.6885 |
+  | RELIANCE | T-1 | 2023-07-19 | 1,354.40 | 2,841.85 | 0.4766 |
+  | RELIANCE | T | 2023-07-20 | 1,309.90 | 2,624.00 | 0.4992 |
+  | ITC | T-1 | 2025-01-03 | 397.20 | 481.60 | 0.8248 |
+  | ITC | T | 2025-01-06 | 422.05 | 442.65 | 0.9535 |
+  Not explained by one rule. RELIANCE's 0.4992 is 0.998 only if a later 1:1 bonus halved the stored series (bonus not
+  verified); ITC's 0.953 could be dividends taken out, but VEDL's 1.000 and RELIANCE's 0.998 don't show the same
+  thing, and the dividend amounts are not verified. So whether Kite's stored prices take dividends out is **not
+  verified**, for every stock. The "Compared to what" label "dividends not included" (an unverified claim) becomes
+  "dividend basis not verified (the stored prices may or may not take dividends out)". No return figure changed.
+- **Jump check rule B:** a day is also listed when the stock's move minus the Nifty 50's move is more than 10 points
+  (catches SIEMENS -25.1% on 7 Apr 2025, Nifty -3.2%, and TRENT -14.8% the same day). A Rule column says A, B or A+B.
+  Re-run 27 Dec (RELIANCE and ITC ex-dates now left out): 265 days in 63 stocks (rule A 225, rule B 226, both 186).
+- **Agent tree:** the duplicate "Compared to what" entry (not started) under the desks removed.
+- **Gap, logged:** while a contract version is bumped and the dataset not yet migrated, `events()` finds no
+  corporate_actions folder for the new version and adjusts nothing, silently. Rule: migrate in the same sitting as the
+  bump, before any run.
+- **Red team (27 Dec 2026, part 3): no BLOCK, three RISK items; two fixed, one logged.**
+  1. Fixed: the version-bump gap is now a code check. `events()` stops the run (RuntimeError naming the migrate
+     command) when the current corporate_actions folder is empty but an older version has rows. Test.
+  2. Fixed: the event-day close method skipped all warnings. It now warns when the stored closes before and on the
+     ex-date were downloaded on different sides of a later event's ex-date (or their download dates are unknown),
+     and keeps the "two or more demergers or mergers" warning (owner's rule of 25 Dec). Tests. The real registry is
+     not affected (no later event for RELIANCE or ITC).
+  3. Logged: RELIANCE's stored series is about half the public price (T-1 1,354.40 vs 2,841.85, 0.4766): a later
+     basis change, possibly a bonus (not verified), with no registry entry. Its factor is right only because
+     event_day_close is set; without it the old method would give 2,580 / 1,354.40 = 1.905. Do not remove that field.

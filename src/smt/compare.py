@@ -1,6 +1,6 @@
 """Pure maths for "Compared to what" (25 Dec 2026): a stock against a benchmark series on the same dates. No I/O.
 
-Past prices, not a forecast. Closes are adjusted prices; dividends are not included (price return only).
+Past prices, not a forecast. Closes are adjusted prices; whether the stored prices take dividends out is not verified (27 Dec 2026: stored/public close checks on VEDL, RELIANCE and ITC do not show one rule).
 """
 
 import math

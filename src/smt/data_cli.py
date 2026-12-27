@@ -192,13 +192,15 @@ def print_eps_check(lake: Lake, isins: list[str] | None) -> None:
 
 
 JUMP_STOCK, JUMP_INDEX = 0.10, 0.03  # a stock move above 10% on a day the Nifty 50 moved less than 3%
+JUMP_EXCESS = 0.10  # rule B, 27 Dec 2026: stock move minus Nifty 50 move above 10 points
 
 
 def price_jumps(lake: Lake, members: list[tuple[str, str | None]], stock_move: float = JUMP_STOCK,
-                index_move: float = JUMP_INDEX) -> list[tuple]:
-    """(symbol, isin, date, previous close, close, move, Nifty 50 move) for every stored day where a member moved more
-    than stock_move and the Nifty 50 less than index_move, on stored closes (no adjustment), leaving out days that are
-    a registry ex-date for that stock. A check list for a person, not a correction."""
+                index_move: float = JUMP_INDEX, excess_move: float = JUMP_EXCESS) -> list[tuple]:
+    """(symbol, isin, date, previous close, close, move, Nifty 50 move, rule) for every stored day where a member
+    (A) moved more than stock_move while the Nifty 50 moved less than index_move, or (B) moved more than excess_move
+    away from the Nifty 50's move (27 Dec 2026: catches a big stock day on a big index day). Stored closes, no
+    adjustment; days that are a registry ex-date for that stock are left out. A check list for a person."""
     from smt.analysts.market_activity import BENCHMARK
     from smt.data.prices import _raw_bars, events
 
@@ -213,23 +215,28 @@ def price_jumps(lake: Lake, members: list[tuple[str, str | None]], stock_move: f
         for a, b in zip(bars, bars[1:]):
             move = b.close / a.close - 1
             p = prev_day.get(b.d)
-            if abs(move) <= stock_move or b.d in known or p is None or p != a.d:
+            if b.d in known or p is None or p != a.d:
                 continue  # also skips days whose previous stored close is not the previous index day
             im = idx[b.d] / idx[p] - 1
-            if abs(im) < index_move:
-                out.append((sym or iid, iid, b.d, a.close, b.close, move, im))
+            rule = "+".join(r for r, hit in (("A", abs(move) > stock_move and abs(im) < index_move),
+                                             ("B", abs(move - im) > excess_move)) if hit)
+            if rule:
+                out.append((sym or iid, iid, b.d, a.close, b.close, move, im, rule))
     return sorted(out, key=lambda r: (r[2], r[0]))
 
 
 def render_price_jumps(rows: list[tuple], n_members: int, today: date) -> str:
     lines = [f"# Price jumps to check, {today}", "",
-             f"Stored daily closes of the {n_members} stored Nifty 100 members (as stored, no adjustment): days a stock "
-             f"moved more than {JUMP_STOCK:.0%} while the Nifty 50 moved less than {JUMP_INDEX:.0%}, with no event in "
-             "the corporate action registry. A list to check against public sources (split, bonus, demerger, merger, "
+             f"Stored daily closes of the {n_members} stored Nifty 100 members (as stored, no adjustment), with no event "
+             f"in the corporate action registry: rule A, the stock moved more than {JUMP_STOCK:.0%} while the Nifty 50 "
+             f"moved less than {JUMP_INDEX:.0%}; rule B, the stock's move minus the Nifty 50's move is more than "
+             f"{JUMP_EXCESS * 100:.0f} points. A list to check against public sources (split, bonus, demerger, merger, "
              "or real news); nothing is changed.", "",
-             f"Found: {len(rows)} day(s) in {len({r[1] for r in rows})} stock(s).", "",
-             "| Symbol | ISIN | Date | Previous close | Close | Move | Nifty 50 move |", "|---|---|---|---|---|---|---|"]
-    lines += [f"| {s} | {i} | {d} | {a:,.2f} | {c:,.2f} | {m:+.1%} | {x:+.1%} |" for s, i, d, a, c, m, x in rows]
+             f"Found: {len(rows)} day(s) in {len({r[1] for r in rows})} stock(s) (rule A {sum('A' in r[7] for r in rows)}, "
+             f"rule B {sum('B' in r[7] for r in rows)}, both {sum(r[7] == 'A+B' for r in rows)}).", "",
+             "| Symbol | ISIN | Date | Previous close | Close | Move | Nifty 50 move | Rule |",
+             "|---|---|---|---|---|---|---|---|"]
+    lines += [f"| {s} | {i} | {d} | {a:,.2f} | {c:,.2f} | {m:+.1%} | {x:+.1%} | {r} |" for s, i, d, a, c, m, x, r in rows]
     return "\n".join(lines) + "\n"
 
 
@@ -265,7 +272,7 @@ def main(argv: list[str] | None = None) -> None:
     args = p.parse_args(argv)
     lake = Lake(os.environ.get("SMT_LAKE_PATH", "data/lake"))
     if args.cmd == "corp-actions":
-        from smt.data.prices import applied, clear_actions
+        from smt.data.prices import applied, clear_actions, how_text
         from smt.sources.corporate_actions import CorporateActionsRegistry
         ingest(CorporateActionsRegistry(), lake)
         clear_actions(lake)
@@ -273,8 +280,8 @@ def main(argv: list[str] | None = None) -> None:
                           f"{lake.read_sql('corporate_actions')} ORDER BY ex_date")
         for iid, ex, kind, prev, ref in rows:
             got = applied(lake, iid, date(2200, 1, 1))
-            how = next((f"stored close before it {bar.close:,.2f} on {bar.d}; extra factor {x:.4f} on closes before "
-                        f"{ex}" + "".join(f"; WARNING: {w}" for w in notes) for e, x, bar, notes in got if e.ex_date == ex),
+            how = next((how_text(e, x, bar, notes) + "".join(f"; WARNING: {w}" for w in notes)
+                        for e, x, bar, notes in got if e.ex_date == ex),
                        "no stored close before it: not applied")
             print(f"{iid} {ex} {kind}: previous close {prev:,.2f}, reference price {ref:,.2f}; {how}")
         return

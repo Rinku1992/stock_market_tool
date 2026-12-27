@@ -29,8 +29,18 @@ COMPARED = ("instrument_id", "fiscal_year_end", "item", "value", "unit", "page",
             "extractor", "check_note", "source", "source_ref", "raw_sha256", "ingested_at")
 
 
+COMPARED_BY_DATASET = {
+    "corporate_actions": ("instrument_id", "ex_date", "action_type", "ratio_num", "ratio_den", "amount", "details",
+                          "prev_close", "ref_price", "added_on", "published_at", "source", "source_ref", "raw_sha256",
+                          "ingested_at"),
+}
+
+
 def adapters_for(dataset: str) -> dict:
     """source name -> adapter class, for every source that writes the dataset."""
+    if dataset == "corporate_actions":
+        from smt.sources.corporate_actions import CorporateActionsRegistry
+        return {CorporateActionsRegistry.name: CorporateActionsRegistry}
     if dataset != "report_facts":
         raise ValueError(f"no rebuild list for {dataset!r} yet")
     from smt.sources.annual_report import ReportFactsRecord
@@ -125,7 +135,8 @@ def compare(old: Lake, new: Lake, dataset: str, from_version: int) -> dict:
             diffs.append((k, "extra in the new version", None, None))
         else:
             # columns the old version already had are compared; columns added since must be empty
-            for c in COMPARED + tuple(c for c in ds.added_nullable if c in a[k]):
+            for c in COMPARED_BY_DATASET.get(dataset, COMPARED) + tuple(c for c in ds.added_nullable if c in a[k]
+                                                                         and c not in COMPARED_BY_DATASET.get(dataset, ())):
                 if not _same(a[k].get(c), b[k].get(c)):
                     diffs.append((k, c, a[k].get(c), b[k].get(c)))
             for c in ds.added_nullable:

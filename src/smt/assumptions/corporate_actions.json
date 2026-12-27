@@ -1,7 +1,7 @@
 {
   "name": "corporate_actions",
-  "version": "2026-12-25.2",
-  "note": "Owner's registry of corporate actions whose effect on stored prices must be checked. Each entry: the last close before the event as traded (previous_close) and the discovered or reference price on the ex-date on the same basis (reference_price), with the sources and their URLs (source_urls). Loaded into the corporate_actions dataset with `python -m smt.data_cli corp-actions` (append only). Readers adjust closes before ex_date on read so the ex-date's return equals close / reference price - 1; stored rows are never edited. Facts checked by the chat against public reports; not checked by code.",
+  "version": "2026-12-27",
+  "note": "Owner's registry of corporate actions whose effect on stored prices must be checked. Each entry: the last close before the event as traded (previous_close) and the discovered or reference price on the ex-date on the same basis (reference_price), with the sources and their URLs (source_urls). Loaded into the corporate_actions dataset with `python -m smt.data_cli corp-actions` (append only). Readers adjust closes before ex_date on read so the ex-date's return equals close / reference price - 1; stored rows are never edited. Facts checked by the chat against public reports; not checked by code. event_day_close (optional, 27 Dec 2026): the real close on the ex-date; when set, the factor makes the stored ex-date return equal event_day_close / reference_price - 1. SIEMENS (ex-date 7 Apr 2025) not added: its NSE close on 7 Apr is not verified.",
   "actions": [
     {
       "symbol": "TMPV",
@@ -42,10 +42,60 @@
       ],
       "source_urls": [
         "https://www.thestatesman.com/business/vedanta-share-price-falls-demerger-impact-today-1503587920.html",
-        "https://www.angelone.in/news/stocks/vedanta-share-price-plunges-over-62-following-ex-demerger-adjustment"
+        "https://www.angelone.in/news/stocks/vedanta-share-price-plunges-over-62-following-ex-demerger-adjustment",
+        "https://upstox.com/news/market-news/stocks/vedanta-share-price-ends-8-5-higher-post-demerger-all-eyes-on-listing-of-four-entities/article-193106/"
       ],
       "source_note": "checked by the chat against these public reports on 25 Dec 2026; not checked by code",
-      "added_on": "2026-12-25"
+      "added_on": "2026-12-25",
+      "checks": [
+        "Public NSE close on 4 May 2026 = 294.65 (upstox.com, URL below), checked by the chat on 25 Dec 2026; stored close that day 294.65 (stored / public = 1.0000). Not an event-day close: the 30 Apr close is not verified, so event_day_close stays empty."
+      ]
+    },
+    {
+      "symbol": "RELIANCE",
+      "instrument_id": "INE002A01018",
+      "ex_date": "2023-07-20",
+      "type": "demerger",
+      "ratio": null,
+      "previous_close": 2841.85,
+      "previous_close_date": "2023-07-19",
+      "reference_price": 2580.0,
+      "reference_kind": "price discovered in the special pre-open session on the ex-date",
+      "event_day_close": 2624.0,
+      "details": "Reliance Industries demerger of Jio Financial Services; NSE figures (previous close, discovered price, close on 20 Jul 2023).",
+      "sources": [
+        "businesstoday.in: Jio Financial Services demerger, key answers RIL shareholders sought",
+        "business-standard.com: stock market live 20 July 2023, RIL Jio Financial"
+      ],
+      "source_urls": [
+        "https://www.businesstoday.in/amp/markets/company-stock/story/jio-financial-services-demerger-key-answers-that-ril-shareholders-sought-390596-2023-07-20",
+        "https://business-standard.com/markets/news/stock-market-live-july-20-sensex-nifty-today-nse-bse-ril-jio-financial-listing-q1-share-market-updates-123072000093_1.html"
+      ],
+      "source_note": "checked by the chat against these public reports on 25 Dec 2026; not checked by code",
+      "added_on": "2026-12-27"
+    },
+    {
+      "symbol": "ITC",
+      "instrument_id": "INE154A01025",
+      "ex_date": "2025-01-06",
+      "type": "demerger",
+      "ratio": "1:10",
+      "previous_close": 481.6,
+      "previous_close_date": "2025-01-03",
+      "reference_price": 455.6,
+      "reference_kind": "price discovered in the special pre-open session on the ex-date",
+      "event_day_close": 442.65,
+      "details": "ITC demerger of ITC Hotels, 1 ITC Hotels share for every 10 ITC shares; NSE figures. Other reports give the previous close as 482 or 483.95 (not used by the factor when the event-day close is set).",
+      "sources": [
+        "theweek.in: ITC stock on 6 Jan 2025",
+        "deccanherald.com: ITC falls 5% to discover price after hotels business spin-off"
+      ],
+      "source_urls": [
+        "https://www.theweek.in/wire-updates/business/2025/01/06/dcm58-biz-stocks-ld-itc.html",
+        "https://www.deccanherald.com/amp/story/business%2Fcompanies%2Fitc-falls-5-to-discover-price-after-hotels-business-spin-off-3342758"
+      ],
+      "source_note": "checked by the chat against these public reports on 25 Dec 2026; not checked by code",
+      "added_on": "2026-12-27"
     }
   ]
 }

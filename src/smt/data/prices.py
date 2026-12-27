@@ -17,7 +17,7 @@ class Bar:
 IST = timezone(timedelta(hours=5, minutes=30))
 
 # Corporate actions on read (25 Dec 2026): the one place every price reader goes through. Stored rows never change.
-PRICE_ACTIONS = ("split", "bonus", "demerger", "merger")  # dividends are not adjusted (price return only)
+PRICE_ACTIONS = ("split", "bonus", "demerger", "merger")  # we add no dividend adjustment (whether the stored prices already carry one is not verified)
 BASIS_ACTIONS = ("split", "bonus")  # Kite rewrites the whole stored history for these (checked on RELIANCE)
 
 
@@ -29,6 +29,7 @@ class Event:
     ref_price: float  # discovered or reference price on the ex-date, same basis
     published: float  # epoch seconds
     details: str
+    event_close: float | None = None  # real close on the ex-date, as traded (optional)
 
 
 def events(lake: Lake | None, instrument_id: str | None) -> list[Event]:
@@ -38,15 +39,32 @@ def events(lake: Lake | None, instrument_id: str | None) -> list[Event]:
     memo = lake.__dict__.get("_ca_cache")
     if memo is None:
         memo = {}
+        _check_migrated(lake)
         if lake.has("corporate_actions"):
             rows = lake.query(
-                f"""SELECT instrument_id, ex_date, action_type, prev_close, ref_price, epoch(published_at), details
-                    FROM {lake.read_sql('corporate_actions')} ORDER BY ex_date""")
-            for iid, ex, kind, prev, ref, pub, det in rows:
+                f"""SELECT instrument_id, ex_date, action_type, prev_close, ref_price, epoch(published_at), details,
+                    event_close FROM {lake.read_sql('corporate_actions')} ORDER BY ex_date""")
+            for iid, ex, kind, prev, ref, pub, det, ec in rows:
                 if kind in PRICE_ACTIONS and prev and ref and prev > 0 and ref > 0:
-                    memo.setdefault(iid, []).append(Event(ex, kind, prev, ref, pub, det or ""))
+                    memo.setdefault(iid, []).append(Event(ex, kind, prev, ref, pub, det or "",
+                                                          ec if ec and ec > 0 else None))
         lake.__dict__["_ca_cache"] = memo
     return memo.get(instrument_id, [])
+
+
+def _check_migrated(lake: Lake) -> None:
+    """Stop the run when the current corporate_actions version folder is empty but an older one has rows: the contract
+    was bumped and the dataset not migrated, so prices would silently go unadjusted (27 Dec 2026)."""
+    from smt.data.contract import DATASETS
+
+    if lake.has("corporate_actions"):
+        return
+    cur = DATASETS["corporate_actions"].version
+    old = [v for v in range(1, cur) if any((lake.canonical / "corporate_actions" / f"v{v}").rglob("*.parquet"))]
+    if old:
+        raise RuntimeError(f"corporate_actions v{cur} is empty but v{old[-1]} has rows: run python -m smt.data.migrate "
+                           f"corporate_actions --from-version {old[-1]} (copy first) before any run; prices would "
+                           "otherwise be read unadjusted")
 
 
 def clear_actions(lake: Lake) -> None:
@@ -82,6 +100,29 @@ def notes_for(e: Event, all_evs: list[Event], ingested: float | None) -> tuple[f
     return scale, warns
 
 
+def ratio_notes(e: Event, all_evs: list[Event], ing_prev: float | None, ing_day: float | None) -> list[str]:
+    """Warnings for the event-day close method: the stored close before the ex-date and the one on it were downloaded
+    on different sides of a later event's ex-date (India dates), so they may be on different bases; and, as for every
+    method, two or more demergers or mergers for one stock."""
+    warns = []
+    days = [None if t is None else datetime.fromtimestamp(t, IST).date() for t in (ing_prev, ing_day)]
+    for later in all_evs:
+        if later.ex_date > e.ex_date:
+            if None in days:
+                warns.append(f"a later {later.action_type} on {later.ex_date}: download dates of the two stored closes "
+                             "unknown, so they may be on different bases")
+            elif (days[0] > later.ex_date) != (days[1] > later.ex_date):
+                warns.append(f"a later {later.action_type} on {later.ex_date}: the stored closes before and on the "
+                             f"ex-date were downloaded {days[0]} and {days[1]}, on different sides of it, so they may "
+                             "be on different bases")
+    price_events = [x for x in all_evs if x.action_type not in BASIS_ACTIONS]
+    if len(price_events) > 1:
+        others = ", ".join(f"{x.action_type} on {x.ex_date}" for x in price_events if x is not e)
+        warns.append(f"this stock has {len(price_events)} demergers or mergers in the registry ({others} besides this "
+                     "one); check each factor")
+    return warns
+
+
 def extra_factors(bars: list[Bar], evs: list[Event], all_evs: list[Event],
                   ingested: dict[date, float] | None = None) -> list[tuple[Event, float, Bar, list[str]]]:
     """(event, extra factor, the stored bar before it, warnings) for each event in evs: the factor that makes the
@@ -93,14 +134,36 @@ def extra_factors(bars: list[Bar], evs: list[Event], all_evs: list[Event],
         before = [b for b in bars if b.d < e.ex_date]
         if not before:
             continue
+        on_day = next((b for b in bars if b.d == e.ex_date), None)
+        if e.event_close and on_day is not None:
+            # stored event-day return set to event_close / reference - 1, whatever else the stored series carries
+            # (a ratio of two stored closes on the same basis: later adjustments cancel out if both rows were
+            # downloaded on the same side of them, which is checked)
+            out.append((e, on_day.close / (e.event_close / e.ref_price * before[-1].close), before[-1],
+                        ratio_notes(e, all_evs, (ingested or {}).get(before[-1].d), (ingested or {}).get(on_day.d))))
+            continue
         scale, warns = notes_for(e, all_evs, (ingested or {}).get(before[-1].d))
+        why = ("no stored close on the ex-date" if e.event_close else "no event-day close in the registry")
+        warns = [f"{why}: factor = reference price / stored close before the ex-date, which assumes the stored series "
+                 "carries no other adjustment between the two days"] + warns
         out.append((e, e.ref_price * scale / before[-1].close, before[-1], warns))
     return out
 
 
+def how_text(e: Event, x: float, bar: Bar, notes: list[str]) -> str:
+    """How the factor was worked out, in words (page line and corp-actions output)."""
+    if e.event_close and not any(n.startswith("no stored close on the ex-date") for n in notes):
+        return (f"closes before it x {x:.4f} (ex-date return set to event-day close {e.event_close:,.2f} / reference "
+                f"price {e.ref_price:,.2f} - 1 = {e.event_close / e.ref_price - 1:+.2%}; stored close before it "
+                f"{bar.close:,.2f} on {bar.d})")
+    return (f"closes before it x {x:.4f} (reference price {e.ref_price:,.2f} / stored close {bar.close:,.2f} on "
+            f"{bar.d})")
+
+
 def _ingested_if_needed(lake, instrument_id, evs: list[Event], all_evs: list[Event]) -> dict[date, float] | None:
     """Ingestion time of the stored rows (newest ingestion per day), only when a later split or bonus exists."""
-    if lake is None or not any(x.ex_date > e.ex_date and x.action_type in BASIS_ACTIONS for e in evs for x in all_evs):
+    if lake is None or not any(x.ex_date > e.ex_date and (x.action_type in BASIS_ACTIONS or e.event_close)
+                               for e in evs for x in all_evs):
         return None
     return dict(lake.query(f"SELECT trade_date, epoch(ingested_at) FROM {lake.read_sql('prices_daily')} "
                            "WHERE instrument_id = ?", [instrument_id]))

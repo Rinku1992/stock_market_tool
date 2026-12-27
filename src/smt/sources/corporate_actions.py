@@ -31,6 +31,9 @@ class CorporateActionsRegistry:
                 raise ValueError(f"registry entry {a.get('symbol')} {a.get('ex_date')}: missing {', '.join(missing)}")
             if not (a["previous_close"] > 0 and a["reference_price"] > 0):
                 raise ValueError(f"registry entry {a.get('symbol')}: prices must be above 0")
+            ec = a.get("event_day_close")
+            if ec is not None and not ec > 0:
+                raise ValueError(f"registry entry {a.get('symbol')}: event_day_close must be above 0")
             num, den = (float(x) for x in a["ratio"].split(":")) if a.get("ratio") else (None, None)
             ex = date.fromisoformat(a["ex_date"])
             out.append({"instrument_id": a["instrument_id"], "ex_date": ex, "action_type": a["type"],
@@ -40,6 +43,7 @@ class CorporateActionsRegistry:
                                    + (f" ({a['source_note']})" if a.get("source_note") else ""),
                         "prev_close": float(a["previous_close"]), "ref_price": float(a["reference_price"]),
                         "added_on": date.fromisoformat(a["added_on"]),
+                        "event_close": None if ec is None else float(ec),
                         "source_ref": "; ".join(a.get("source_urls") or a.get("sources", [])) or None,
                         "published_at": datetime.combine(ex, time(9, 0), IST).astimezone(timezone.utc)})
         return out
