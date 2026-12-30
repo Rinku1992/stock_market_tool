@@ -342,3 +342,82 @@ def test_unmigrated_corporate_actions_stop_the_run(tmp_path):
     clear_actions(lake)
     with pytest.raises(RuntimeError, match="corporate_actions v3 is empty but v2 has rows"):
         load_bars(lake, "INETMPV", date(2025, 10, 20))
+
+
+# ---------------------------------------------------------------- part 4 (30 Dec 2026): basis entries
+
+def _basis(**over):
+    return {"symbol": "TMPV", "instrument_id": "INETMPV", "ex_date": "2025-10-20", "type": "bonus", "ratio": "1:1",
+            "already_in_stored_prices": True, "source_urls": ["https://example.com/bonus"], "added_on": "2026-12-30",
+            **over}
+
+
+def _write(path, *entries):
+    path.write_text(json.dumps({"name": "c", "version": "t", "actions": list(entries)}))
+    return path
+
+
+def test_basis_entry_changes_no_price_no_factor_and_gives_no_warning(tmp_path):
+    from smt.data_office import adjusted_lines
+    closes = [500.0] * 13 + [396.0] + [400.0] * 5 + [404.0]  # demerger 14 Oct; bonus ex-date 20 Oct, already carried
+    dem = json.loads(_registry(tmp_path, event_day_close=404.0).read_text())["actions"][0]
+    got = {}
+    for name, entries in (("without", [dem]), ("with", [dem, _basis()])):
+        lake, _ = _lake(tmp_path / name, closes)
+        ingest(CorporateActionsRegistry(_write(tmp_path / f"{name}.json", *entries)), lake)
+        clear_actions(lake)
+        got[name] = (load_bars(lake, "INETMPV", date(2025, 10, 20)), adjusted_lines(lake, "INETMPV", date(2025, 10, 20)))
+    assert got["with"] == got["without"]
+    assert got["with"][0][0].close == pytest.approx(500 * 396 / (1.01 * 500))  # only the demerger's factor
+    assert len(got["with"][1]) == 1 and "warning" not in got["with"][1][0]
+    row, = lake.query(f"SELECT prev_close, ref_price, event_close, ratio_num, ratio_den FROM "
+                      f"{lake.read_sql('corporate_actions')} WHERE action_type = 'bonus'")
+    assert row == (None, None, None, 1.0, 1.0)  # stored as a record, prices missing (not zero)
+
+
+@pytest.mark.parametrize("over, match", [
+    ({"type": "demerger"}, "only for a split or bonus"),
+    ({"previous_close": 800.0, "reference_price": 400.0}, "without prices"),
+    ({"event_day_close": 404.0}, "without prices"),
+    ({"ratio": None}, "missing ratio"),
+    ({"source_urls": []}, "missing source_urls"),
+    ({"already_in_stored_prices": False}, "missing previous_close, reference_price"),
+])
+def test_bad_basis_entries_are_refused(tmp_path, over, match):
+    path = _write(tmp_path / "r.json", _basis(**over))
+    with pytest.raises(ValueError, match=match):
+        CorporateActionsRegistry(path).parse(path.read_bytes())
+
+
+def test_basis_text_warns_when_the_rows_were_not_downloaded_after_the_ex_date(tmp_path):
+    from smt.data_cli import basis_text
+    lake, _ = _lake(tmp_path, [500.0] * 5)  # stored rows 1 to 5 Oct 2025, downloaded 1 Nov 2025 (see _lake)
+    assert basis_text(lake, "INETMPV", date(2025, 10, 5)) == (
+        "basis entry, already in the stored prices: no factor applied (stored closes before it downloaded from "
+        "2025-11-01 on)")
+    assert "WARNING: not all downloaded after the ex-date" in basis_text(lake, "INETMPV", date(2025, 11, 1))
+    assert basis_text(lake, "INETMPV", date(2025, 10, 1)).endswith("no stored close before it")
+
+
+def test_real_registry_reliance_bonus_is_a_basis_entry():
+    rows = CorporateActionsRegistry().parse(CorporateActionsRegistry().fetch())
+    b, = [r for r in rows if r["instrument_id"] == "INE002A01018" and r["action_type"] == "bonus"]
+    assert (b["ex_date"], b["ratio_num"], b["ratio_den"], b["prev_close"], b["ref_price"], b["event_close"]) == \
+        (date(2024, 10, 28), 1.0, 1.0, None, None, None)
+    assert "https://zerodha.com/z-connect/updates/reliance-industries-bonus-issue" in b["source_ref"]
+
+
+def test_reliance_demerger_keeps_its_event_day_close():
+    # events() skips the bonus basis entry, so without this field the factor would be 2,580 / 1,354.40 = 1.905
+    raw = json.loads(CorporateActionsRegistry().fetch())["actions"]
+    dem, = [a for a in raw if a["symbol"] == "RELIANCE" and a["type"] == "demerger"]
+    assert dem["event_day_close"] == 2624.0
+    b = [Bar(date(2023, 7, 19), 1354.40, 1), Bar(date(2023, 7, 20), 1309.90, 1)]  # stored closes
+    e = Event(date(2023, 7, 20), "demerger", dem["previous_close"], dem["reference_price"], 0.0, "", dem["event_day_close"])
+    assert extra_factors(b, [e], [e])[0][1] == pytest.approx(0.9509, abs=5e-5)
+
+
+def test_agent_tree_has_no_literal_newline_between_entries():
+    from pathlib import Path
+    text = (Path(__file__).resolve().parent.parent / "docs" / "agent_tree.html").read_text()
+    assert "],\\n" not in text  # a typed backslash-n there is a script error: the whole page stays empty

@@ -1,7 +1,7 @@
 {
   "name": "corporate_actions",
-  "version": "2026-12-27",
-  "note": "Owner's registry of corporate actions whose effect on stored prices must be checked. Each entry: the last close before the event as traded (previous_close) and the discovered or reference price on the ex-date on the same basis (reference_price), with the sources and their URLs (source_urls). Loaded into the corporate_actions dataset with `python -m smt.data_cli corp-actions` (append only). Readers adjust closes before ex_date on read so the ex-date's return equals close / reference price - 1; stored rows are never edited. Facts checked by the chat against public reports; not checked by code. event_day_close (optional, 27 Dec 2026): the real close on the ex-date; when set, the factor makes the stored ex-date return equal event_day_close / reference_price - 1. SIEMENS (ex-date 7 Apr 2025) not added: its NSE close on 7 Apr is not verified.",
+  "version": "2026-12-30",
+  "note": "Owner's registry of corporate actions whose effect on stored prices must be checked. Each entry: the last close before the event as traded (previous_close) and the discovered or reference price on the ex-date on the same basis (reference_price), with the sources and their URLs (source_urls). Loaded into the corporate_actions dataset with `python -m smt.data_cli corp-actions` (append only). Readers adjust closes before ex_date on read so the ex-date's return equals close / reference price - 1; stored rows are never edited. Facts checked by the chat against public reports; not checked by code. event_day_close (optional, 27 Dec 2026): the real close on the ex-date; when set, the factor makes the stored ex-date return equal event_day_close / reference_price - 1. SIEMENS (ex-date 7 Apr 2025) not added: its NSE close on 7 Apr is not verified. already_in_stored_prices (30 Dec 2026): a basis entry, for a split or bonus the stored history already carries; a record only, no prices, no factor applied.",
   "actions": [
     {
       "symbol": "TMPV",
@@ -96,6 +96,25 @@
       ],
       "source_note": "checked by the chat against these public reports on 25 Dec 2026; not checked by code",
       "added_on": "2026-12-27"
+    },
+    {
+      "symbol": "RELIANCE",
+      "instrument_id": "INE002A01018",
+      "ex_date": "2024-10-28",
+      "type": "bonus",
+      "ratio": "1:1",
+      "already_in_stored_prices": true,
+      "details": "Reliance Industries 1:1 bonus issue; ex-date and record date 28 Oct 2024. Basis entry: the stored prices already carry it (stored / public close 0.4992 on 20 Jul 2023), so no factor is applied. Previous close not given.",
+      "sources": [
+        "zerodha.com: Reliance Industries bonus issue",
+        "businesstoday.in: RIL fixes Monday, October 28 as record date for bonus issue"
+      ],
+      "source_urls": [
+        "https://zerodha.com/z-connect/updates/reliance-industries-bonus-issue",
+        "https://www.businesstoday.in/amp/markets/stocks/story/ril-bonus-shares-reliance-fixes-monday-october-28-as-record-date-for-issue-450406-2024-10-16"
+      ],
+      "source_note": "checked by the chat against these public pages (given 30 Dec 2026); not checked by code",
+      "added_on": "2026-12-30"
     }
   ]
 }
