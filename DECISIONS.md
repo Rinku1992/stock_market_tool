@@ -2627,3 +2627,11 @@ by code, and the pages were not opened in this task.
   different sides of a later event does not look at it. All RELIANCE rows were downloaded after 28 Oct 2024, so nothing
   is affected; `corp-actions` gives the WARNING if that ever changes.
 - **Open:** event-day closes for SIEMENS, TMPV and VEDL; the jump list; whether stored prices take dividends out.
+- **Agent tree page repaired:** since commit 5ce5d62 (25 Dec) a typed backslash-n between two LOG entries was a script
+  error, so the page's script did not run. Replaced by a real line break; the script parses again. Test.
+- **Red team (30 Dec 2026, part 4): no BLOCK, one RISK item; guarded by a test and logged.**
+  1. The limit above is wider than the "different sides" warning: a basis entry is also invisible to the reference-price
+     method, which neither halves an earlier reference price nor warns about the bonus. If RELIANCE's event_day_close
+     were removed, its factor would be 2,580 / 1,354.40 = 1.905 instead of 0.9509, with only the generic "no event-day
+     close" warning. No effect today. A test now fails if that field is removed or the factor moves. Rule: a stock with a
+     basis entry needs event_day_close on any earlier event.

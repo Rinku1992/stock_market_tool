@@ -405,3 +405,19 @@ def test_real_registry_reliance_bonus_is_a_basis_entry():
     assert (b["ex_date"], b["ratio_num"], b["ratio_den"], b["prev_close"], b["ref_price"], b["event_close"]) == \
         (date(2024, 10, 28), 1.0, 1.0, None, None, None)
     assert "https://zerodha.com/z-connect/updates/reliance-industries-bonus-issue" in b["source_ref"]
+
+
+def test_reliance_demerger_keeps_its_event_day_close():
+    # events() skips the bonus basis entry, so without this field the factor would be 2,580 / 1,354.40 = 1.905
+    raw = json.loads(CorporateActionsRegistry().fetch())["actions"]
+    dem, = [a for a in raw if a["symbol"] == "RELIANCE" and a["type"] == "demerger"]
+    assert dem["event_day_close"] == 2624.0
+    b = [Bar(date(2023, 7, 19), 1354.40, 1), Bar(date(2023, 7, 20), 1309.90, 1)]  # stored closes
+    e = Event(date(2023, 7, 20), "demerger", dem["previous_close"], dem["reference_price"], 0.0, "", dem["event_day_close"])
+    assert extra_factors(b, [e], [e])[0][1] == pytest.approx(0.9509, abs=5e-5)
+
+
+def test_agent_tree_has_no_literal_newline_between_entries():
+    from pathlib import Path
+    text = (Path(__file__).resolve().parent.parent / "docs" / "agent_tree.html").read_text()
+    assert "],\\n" not in text  # a typed backslash-n there is a script error: the whole page stays empty
