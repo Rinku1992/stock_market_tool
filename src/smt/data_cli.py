@@ -191,6 +191,21 @@ def print_eps_check(lake: Lake, isins: list[str] | None) -> None:
                       f"{'consolidated' if cons else 'standalone'} {c['kind']} {c['part']} ({c['eps_item']}): {c['note']}")
 
 
+def basis_text(lake: Lake, iid: str, ex: date) -> str:
+    """corp-actions line for a basis entry (no prices): no factor; warns when a stored close before the ex-date was not
+    downloaded after it (India date), since the stored history may then not carry the split or bonus."""
+    from smt.data.prices import IST
+
+    text = "basis entry, already in the stored prices: no factor applied"
+    first = lake.query(f"SELECT epoch(min(ingested_at)) FROM {lake.read_sql('prices_daily')} WHERE instrument_id = ? "
+                       "AND trade_date < ?", [iid, ex])[0][0] if lake.has("prices_daily") else None
+    if first is None:
+        return text + "; no stored close before it"
+    day = datetime.fromtimestamp(first, IST).date()
+    text += f" (stored closes before it downloaded from {day} on)"
+    return text if day > ex else text + "; WARNING: not all downloaded after the ex-date, so they may not carry it"
+
+
 JUMP_STOCK, JUMP_INDEX = 0.10, 0.03  # a stock move above 10% on a day the Nifty 50 moved less than 3%
 JUMP_EXCESS = 0.10  # rule B, 27 Dec 2026: stock move minus Nifty 50 move above 10 points
 
@@ -279,6 +294,9 @@ def main(argv: list[str] | None = None) -> None:
         rows = lake.query(f"SELECT instrument_id, ex_date, action_type, prev_close, ref_price FROM "
                           f"{lake.read_sql('corporate_actions')} ORDER BY ex_date")
         for iid, ex, kind, prev, ref in rows:
+            if prev is None or ref is None:
+                print(f"{iid} {ex} {kind}: {basis_text(lake, iid, ex)}")
+                continue
             got = applied(lake, iid, date(2200, 1, 1))
             how = next((how_text(e, x, bar, notes) + "".join(f"; WARNING: {w}" for w in notes)
                         for e, x, bar, notes in got if e.ex_date == ex),

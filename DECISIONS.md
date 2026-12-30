@@ -2596,3 +2596,34 @@ whose URLs are in the registry; not checked by code.
   3. Logged: RELIANCE's stored series is about half the public price (T-1 1,354.40 vs 2,841.85, 0.4766): a later
      basis change, possibly a bonus (not verified), with no registry entry. Its factor is right only because
      event_day_close is set; without it the old method would give 2,580 / 1,354.40 = 1.905. Do not remove that field.
+
+
+## Corporate actions part 4 (data office, 30 Dec 2026)
+
+Owner's rule: stored data only. Code only. The bonus facts were checked by the chat (URLs in the registry); not checked
+by code, and the pages were not opened in this task.
+
+- **RELIANCE 1:1 bonus added as a basis entry:** ex-date and record date 28 Oct 2024, two source URLs. The stored
+  prices already carry it: stored / public close 0.4992 on 20 Jul 2023; stored closes 25 Oct 2024 1,327.85 and 28 Oct
+  2024 1,334.35 (+0.5%, no halving); rows downloaded in Nov 2026. This gives the cause for the unexplained half in part 3
+  (red team item 3); keep the demerger's event_day_close all the same.
+- **New registry form, "already_in_stored_prices": true** (split or bonus only): a record, with ratio, URLs and no
+  prices. The adapter refuses it with prices, for a demerger or merger, or without ratio or URLs. No contract change:
+  prev_close and ref_price were already nullable, and `events()` already skips a row without them, so no factor is
+  applied. `corp-actions` prints it as a basis entry, with a WARNING if a stored close before the ex-date was not
+  downloaded after it.
+- **Why not a normal bonus entry:** it needs the previous close as traded, which was not given (not verified). Tried in a
+  throwaway lake with a placeholder of 2 x the stored close: 0 of 1,242 RELIANCE prices changed, but the page gained a
+  new warning ("no event-day close in the registry"), which the owner's condition forbids.
+- **Before and after (main's code and registry, then this branch's; throwaway lake copies and stores; all 100 Nifty 100
+  members):** prices as of 25 Oct 2024, 28 Oct 2024, 15 Nov 2024, 13 Nov 2026 and 30 Dec 2026 (446,966 bars, compared
+  exactly): 0 changed. Full engine as of 15 Nov 2024 and 13 Nov 2026: 9,981 features, 0 changed; 200 verdicts, 0
+  changed; 5,096 analyst reports identical except their created_at time. "Prices adjusted for" lines and warnings: 0
+  changed. RELIANCE demerger factor 0.9509 before and after.
+- **SIEMENS stays out of the registry:** its NSE close on 7 Apr 2025 (the ex-date) is not verified. Known: previous
+  close 4,928.15 and discovered price 2,450. Its stored -25.1% day on 7 Apr 2025 therefore stays unadjusted, and every
+  return, volatility or trend window over that day carries it. Add it when the close is verified.
+- **Limit, logged:** because `events()` skips a basis entry, the demerger's page warning about closes downloaded on
+  different sides of a later event does not look at it. All RELIANCE rows were downloaded after 28 Oct 2024, so nothing
+  is affected; `corp-actions` gives the WARNING if that ever changes.
+- **Open:** event-day closes for SIEMENS, TMPV and VEDL; the jump list; whether stored prices take dividends out.
